@@ -459,6 +459,9 @@ describe('a JS download over several killed launches', () => {
     });
   }
 
+  // Hundreds of simulated downloads take longer than bun's 5 s on a slow CPU.
+  const RANDOM_TIMEOUT_MS = 60_000;
+
   // Off means the released behavior: the same requests, headers, options and
   // sidecars as on a native module that knows nothing of switching.
   const randomScenarios = (count: number, signing: boolean): Scenario[] => {
@@ -486,36 +489,44 @@ describe('a JS download over several killed launches', () => {
       };
     });
   };
-  test('switching off equals an old native module', async () => {
-    for (const signing of [false, true]) {
-      for (const scenario of randomScenarios(100, signing)) {
-        const off = await run({ ...scenario, off: true });
-        const old = await run({ ...scenario, oldNative: true });
-        expect(off).toEqual(old);
-        expect(off.switched).toBeUndefined();
+  test(
+    'switching off equals an old native module',
+    async () => {
+      for (const signing of [false, true]) {
+        for (const scenario of randomScenarios(100, signing)) {
+          const off = await run({ ...scenario, off: true });
+          const old = await run({ ...scenario, oldNative: true });
+          expect(off).toEqual(old);
+          expect(off.switched).toBeUndefined();
+        }
       }
-    }
-  });
+    },
+    RANDOM_TIMEOUT_MS
+  );
 
   // The bound of cross_launch_test.cpp: at worst the launch that switched is
   // lost from the switch on. The reference is JS without HEAD probes too: with
   // a policy no slow mirror ever trips.
-  test('at worst the rest of the launch that switched is lost', async () => {
-    let compared = 0;
-    for (const scenario of randomScenarios(400, true)) {
-      const on = await run(scenario);
-      if (!on.switched) {
-        continue;
-      }
-      const reference = await run({ ...scenario, never: true }, on.switched);
-      if (reference.launch < Infinity) {
-        compared++;
-        if (on.launch > reference.launch) {
-          console.log(scenario, on.path, reference.path);
+  test(
+    'at worst the rest of the launch that switched is lost',
+    async () => {
+      let compared = 0;
+      for (const scenario of randomScenarios(400, true)) {
+        const on = await run(scenario);
+        if (!on.switched) {
+          continue;
         }
-        expect(on.launch).toBeLessThanOrEqual(reference.launch);
+        const reference = await run({ ...scenario, never: true }, on.switched);
+        if (reference.launch < Infinity) {
+          compared++;
+          if (on.launch > reference.launch) {
+            console.log(scenario, on.path, reference.path);
+          }
+          expect(on.launch).toBeLessThanOrEqual(reference.launch);
+        }
       }
-    }
-    expect(compared).toBeGreaterThan(20);
-  });
+      expect(compared).toBeGreaterThan(20);
+    },
+    RANDOM_TIMEOUT_MS
+  );
 });
