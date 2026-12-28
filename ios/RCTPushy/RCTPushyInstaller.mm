@@ -203,6 +203,7 @@ static PushyDownloadRegistration PushyRegisterDownload(
     NSString *hash,
     NSInteger type,
     NSTimeInterval deadlineUptime,
+    BOOL mayGiveUp,
     void (^callback)(NSError *),
     void (^progress)(long long, long long),
     void (^deferredStart)(void)
@@ -232,6 +233,11 @@ static PushyDownloadRegistration PushyRegisterDownload(
                     return PushyDownloadRegistrationDeferred;
                 }
                 [entry[@"callbacks"] addObject:[callback copy]];
+                if (!mayGiveUp) {
+                    // This caller did not ask for a slow mirror to be given
+                    // up, so from here on the shared transfer is not.
+                    entry[@"mayGiveUp"] = @NO;
+                }
                 if (progress != nil) {
                     [entry[@"progress"] addObject:[progress copy]];
                 }
@@ -255,12 +261,20 @@ static PushyDownloadRegistration PushyRegisterDownload(
         }
         downloads[hash] = [@{
             @"type": @(type),
+            @"mayGiveUp": @(mayGiveUp),
             @"deadlineUptime": @(deadlineUptime),
             @"callbacks": [NSMutableArray arrayWithObject:[callback copy]],
             @"progress": progressHandlers,
             @"deferred": [NSMutableArray array],
         } mutableCopy];
         return PushyDownloadRegistrationOwner;
+    }
+}
+
+static BOOL PushyMayGiveUpDownload(NSString *hash) {
+    NSMutableDictionary *downloads = PushyInFlightDownloads();
+    @synchronized (downloads) {
+        return [downloads[hash][@"mayGiveUp"] boolValue];
     }
 }
 
@@ -298,6 +312,41 @@ static void PushyFinishDownload(NSString *hash, NSError *error) {
         void (^callback)(NSError *) = (void (^)(NSError *))value;
         callback(error);
     }
+}
+
+// The latest transfers of this process as (hash, stats) pairs, kept in memory
+// until JS takes them for its speed report. Native code never sends them.
+static NSMutableArray<NSArray *> *PushyTransfers(void) {
+    static NSMutableArray<NSArray *> *transfers = [NSMutableArray array];
+    return transfers;
+}
+
+static void PushyRecordTransfer(NSString *hash, NSDictionary *transfer) {
+    // More than one update's worth: three strategies over a few mirrors.
+    static const NSUInteger kMaxTransfers = 16;
+    NSMutableArray<NSArray *> *transfers = PushyTransfers();
+    @synchronized (transfers) {
+        if (transfers.count >= kMaxTransfers) {
+            [transfers removeObjectAtIndex:0];
+        }
+        [transfers addObject:@[hash, transfer]];
+    }
+}
+
+PUSHY_HIDDEN NSString *PushyTakeTransfers(NSString *hash) {
+    NSMutableArray<NSDictionary *> *taken = [NSMutableArray array];
+    NSMutableArray<NSArray *> *transfers = PushyTransfers();
+    @synchronized (transfers) {
+        NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+        [transfers enumerateObjectsUsingBlock:^(NSArray *entry, NSUInteger index, BOOL *stop) {
+            if ([entry[0] isEqual:hash]) {
+                [taken addObject:entry[1]];
+                [indexes addIndex:index];
+            }
+        }];
+        [transfers removeObjectsAtIndexes:indexes];
+    }
+    return PushyJsonString(taken) ?: @"[]";
 }
 
 // Everything under rctpushy is re-downloadable, and Application Support is
@@ -369,6 +418,24 @@ static BOOL PushyEnsureDirectoryExists(NSString *path) {
               progress:(void (^)(long long, long long))progress
               callback:(void (^)(NSError *error))callback
 {
+    // The policy under which this caller lets a slow mirror be given up. A
+    // transfer joined by one that passed none (a JS bundle from before the
+    // option) is no longer given up; should it have been just before, the
+    // caller gets a failed download instead of a code it does not know.
+    id slowSwitchOption = options[@"slowSwitch"];
+    NSString *slowSwitch =
+        [slowSwitchOption isKindOfClass:[NSString class]] ? slowSwitchOption : @"";
+    if (slowSwitch.length == 0) {
+        void (^settle)(NSError *) = callback;
+        callback = ^(NSError *error) {
+            if ([error.userInfo[RCTPushyErrorCodeKey]
+                    isEqual:@(pushy::error_codes::kDownloadSlow)]) {
+                error = PushyErrorWithCode(pushy::error_codes::kDownloadFailed,
+                                           error.localizedDescription);
+            }
+            settle(error);
+        };
+    }
     NSString *updateUrl = PushyOptionString(options, PushyOptionUrlKey());
     NSString *hash = PushyOptionString(options, @"hash");
 
@@ -436,13 +503,15 @@ static BOOL PushyEnsureDirectoryExists(NSString *path) {
             }
             if (finalError != nil) {
                 [[NSFileManager defaultManager] removeItemAtPath:PushyStagingDir(hash) error:nil];
+            } else {
+                RCTPushyDeleteHeldPartial(zipFilePath);
             }
             PushyFinishDownload(hash, finalError);
         });
     };
 
     PushyDownloadRegistration registration = PushyRegisterDownload(
-        hash, type, deadlineUptime, callback, progress, deferredStart);
+        hash, type, deadlineUptime, slowSwitch.length > 0, callback, progress, deferredStart);
     if (registration != PushyDownloadRegistrationOwner) {
         RCTLogInfo(
             @"RCTPushy -- %@ in-flight download for %@",
@@ -462,8 +531,16 @@ static BOOL PushyEnsureDirectoryExists(NSString *path) {
         [RCTPushyDownloader download:updateUrl
                             savePath:zipFilePath
                      timeoutInterval:timeoutSeconds
+                          slowSwitch:slowSwitch
+                           mayGiveUp:^BOOL {
+            // While a crash is held the process has seconds left: this
+            // mirror's partial is worth more than a fresh start elsewhere.
+            return !PushyIsCrashHeld() && PushyMayGiveUpDownload(hash);
+        }
                      progressHandler:^(long long receivedBytes, long long totalBytes) {
             PushyReportDownloadProgress(hash, receivedBytes, totalBytes);
+        } transferHandler:^(NSDictionary *transfer) {
+            PushyRecordTransfer(hash, transfer);
         } completionHandler:^(NSString *path, NSError *error) {
             if (error != nil) {
                 completion(error);

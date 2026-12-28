@@ -126,11 +126,14 @@ export const DOWNLOAD_HEDGE_DELAY_MS = 1000;
 /**
  * Picks the mirror to download from, preferring the server's order: the next
  * mirror is only probed after a delay without an answer, or at once when the
- * previous one failed. A healthy first mirror costs a single HEAD.
+ * previous one failed. A healthy first mirror costs a single HEAD. Resolves
+ * with the winner's post-redirect URL; `onWinner` also gets the one it was
+ * probed under.
  */
 export const testUrls = async (
   urls?: string[],
-  hedgeDelayMs: number = DOWNLOAD_HEDGE_DELAY_MS
+  hedgeDelayMs: number = DOWNLOAD_HEDGE_DELAY_MS,
+  onWinner?: (finalUrl: string, url: string) => void
 ): Promise<string | null> => {
   if (!urls?.length) {
     return null;
@@ -144,6 +147,7 @@ export const testUrls = async (
   );
   if (success?.value) {
     log('ping success, use url:', success.value);
+    onWinner?.(success.value, success.endpoint);
     return success.value;
   }
   log('all ping failed, use first url:', urls[0]);

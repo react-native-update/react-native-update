@@ -79,6 +79,7 @@ const PushyConstants: Record<string, any> = isWebPlatform
       uuid: '',
       currentVersionInfo: '',
       supportedDiffVersion: 0,
+      supportedSlowSwitchVersion: 0,
       currentBundleSha256: '',
     }
   : isTurboModuleEnabled
@@ -137,6 +138,14 @@ export const buildTime: string = PushyConstants.buildTime;
 // 流式容器);旧原生无此常量时为 0(不上报,服务端只发 baseline)
 export const supportedDiffVersion: number =
   PushyConstants.supportedDiffVersion || 0;
+/**
+ * Version of the slowSwitch download option the native downloaders support;
+ * 0 when they predate it (an older binary running this bundle) and on web.
+ */
+export const supportedSlowSwitchVersion: number =
+  typeof PushyConstants.supportedSlowSwitchVersion === 'number'
+    ? PushyConstants.supportedSlowSwitchVersion
+    : 0;
 let uuid = PushyConstants.uuid;
 
 // bundleHash = sha256 of the JS bundle embedded in the binary (the pdiff

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import androidx.annotation.Nullable;
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.WritableMap;
 import java.io.File;
@@ -137,16 +138,85 @@ class DownloadTask implements Runnable {
         }
     }
 
-    private static void writeSidecarText(File sidecar, String text) {
+    private static boolean writeSidecarText(File sidecar, String text) {
         try {
             UpdateFileUtils.ensureParentDirectory(sidecar);
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(sidecar)) {
                 out.write(text.getBytes(StandardCharsets.UTF_8));
             }
+            return true;
         } catch (Throwable e) {
             // Non-fatal: without a sidecar the next attempt starts from zero.
             Log.w(Texts.LOG_TAG, "Failed to persist resume sidecar: " + e);
+            return false;
         }
+    }
+
+    // What a mirror given up as too slow had delivered; its sidecar's
+    // existence records the switch (cpp/patch_core/slow_transfer.h).
+    private static File heldArchiveFile(File archive) {
+        return new File(archive.getPath() + ".held");
+    }
+
+    /**
+     * Records the switch away from a slow mirror and moves its partial aside.
+     * False when that failed and the download should stay where it is.
+     */
+    static boolean holdPartial(File archive) {
+        File held = heldArchiveFile(archive);
+        File sidecar = resumeSidecarFile(archive);
+        // The record must never vouch for bytes that were there before.
+        if (held.exists() && !held.delete()) {
+            return false;
+        }
+        // The sidecar first: dying in between must not lose the record, and
+        // until the rename the partial is still in place.
+        if (!writeSidecarText(resumeSidecarFile(held), readSidecarText(sidecar))) {
+            return false;
+        }
+        if (archive.exists() && !archive.renameTo(held)) {
+            return false;
+        }
+        deleteResumeSidecar(archive);
+        return true;
+    }
+
+    /**
+     * Whether a mirror was given up for this archive before. If its partial
+     * can be continued from url it is first put back, in place of what
+     * another mirror left.
+     */
+    static boolean restoreHeldPartial(File archive, String url) throws IOException {
+        File held = heldArchiveFile(archive);
+        File record = resumeSidecarFile(held);
+        if (!record.exists()) {
+            return false;
+        }
+        // The regular cleanup goes by age; the record has to outlive every
+        // attempt at this archive.
+        record.setLastModified(System.currentTimeMillis());
+        if (held.isFile()) {
+            String sidecarText = readSidecarText(record);
+            String action = resumeDecision(
+                ResumePlan.planRequest(sidecarText, url, held.length())).optString("action");
+            if (!"fresh".equals(action)) {
+                // The rename comes last: until then the held files stay
+                // complete, and a sidecar never describes other bytes.
+                discardPartial(archive);
+                writeSidecarText(resumeSidecarFile(archive), sidecarText);
+                if (!held.renameTo(archive)) {
+                    Log.w(Texts.LOG_TAG, "Failed to restore " + held);
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Drops the record of a switch and what was held; the archive is installed. */
+    static void deleteHeldPartial(File archive) {
+        File held = heldArchiveFile(archive);
+        held.delete();
+        deleteResumeSidecar(held);
     }
 
     // A ResumePlan result; null from the native core means memory ran out.
@@ -163,11 +233,23 @@ class DownloadTask implements Runnable {
 
     private void downloadFile() throws IOException {
         this.hash = params.hash;
+        UpdateFileUtils.ensureParentDirectory(params.targetFile);
+        boolean switched = restoreHeldPartial(params.targetFile, params.url);
+        try {
+            downloadFile(switched ? null : params.slowSwitch);
+        } catch (SlowDownloadException e) {
+            if (holdPartial(params.targetFile)) {
+                throw e;
+            }
+            downloadFile(null);
+        }
+    }
+
+    private void downloadFile(@Nullable String slowSwitch) throws IOException {
         streamedArchiveSha256 = null;
         String url = params.url;
         File writePath = params.targetFile;
         File sidecar = resumeSidecarFile(writePath);
-        UpdateFileUtils.ensureParentDirectory(writePath);
 
         // Cross-launch resume (NATIVE_CHECKUPDATE_DESIGN §11.4): a brick gets
         // a few hundred milliseconds per launch plus a bounded crash-rescue
@@ -195,12 +277,13 @@ class DownloadTask implements Runnable {
             sidecarText = "";
         }
 
-        if (!transferArchive(url, writePath, sidecar, sidecarText, resumeOffset, headers)) {
+        if (!transferArchive(
+            url, writePath, sidecar, sidecarText, resumeOffset, headers, slowSwitch)) {
             // The partial no longer matches what the server serves (a stale
             // 416, an untrusted range response): drop it and retry once from
             // zero.
             discardPartial(writePath);
-            if (!transferArchive(url, writePath, sidecar, "", 0, null)) {
+            if (!transferArchive(url, writePath, sidecar, "", 0, null, slowSwitch)) {
                 throw new IOException("Server rejected the download range for " + url);
             }
         }
@@ -223,7 +306,7 @@ class DownloadTask implements Runnable {
      */
     private boolean transferArchive(
         String url, File writePath, File sidecar, String sidecarText, long resumeOffset,
-        JSONObject resumeHeaders
+        JSONObject resumeHeaders, @Nullable String slowSwitch
     ) throws IOException {
         Request.Builder builder = new Request.Builder().url(url);
         if (resumeHeaders != null) {
@@ -242,6 +325,8 @@ class DownloadTask implements Runnable {
         // Registered so an orchestrated phase timeout can cancel it
         // (CODE_AUDIT 2.12); cleared once the transfer is over.
         params.attachCall(call);
+        TransferMonitor monitor = TransferMonitor.start(slowSwitch, call::cancel);
+        boolean transferred = false;
         try (Response response = call.execute()) {
             HttpClients.rejectProtocolDowngrade(url, response);
             ResponseBody body = response.body();
@@ -283,6 +368,7 @@ class DownloadTask implements Runnable {
             if (totalAll > ArchiveLimits.MAX_ARCHIVE_BYTES) {
                 throw new IOException("archive too large: " + totalAll + " bytes");
             }
+            monitor.setArchive(baseOffset, totalAll);
             ArchiveLimits.ensureFreeSpace(
                 writePath, totalAll > 0 ? totalAll - baseOffset : 0);
             if (!append) {
@@ -330,6 +416,7 @@ class DownloadTask implements Runnable {
                     long[] probe = totalAll > 0 ? null : ArchiveLimits.planFreeSpaceProbe(
                         totalAll, received, bytesRead, freeSpaceReservedUntil);
                     received += bytesRead;
+                    monitor.setReceived(received);
                     if (probe != null) {
                         freeSpaceReservedUntil = probe[1];
                     }
@@ -390,8 +477,17 @@ class DownloadTask implements Runnable {
             if (baseOffset + received != lastPostedBytes) {
                 postProgress(baseOffset + received, totalAll);
             }
+            transferred = true;
+        } catch (IOException e) {
+            monitor.close();
+            // The partial and its sidecar stay, as for any transport failure.
+            throw monitor.isSlow() ? new SlowDownloadException(url, e) : e;
         } finally {
+            monitor.close();
             params.attachCall(null);
+            if (params.type != DownloadTaskParams.TASK_TYPE_PLAIN_DOWNLOAD) {
+                DownloadStats.record(hash, monitor, url, transferred);
+            }
         }
         return true;
     }
@@ -689,14 +785,17 @@ class DownloadTask implements Runnable {
                     case DownloadTaskParams.TASK_TYPE_PATCH_FULL:
                         doFullPatch();
                         promoteStaging();
+                        deleteHeldPartial(params.targetFile);
                         break;
                     case DownloadTaskParams.TASK_TYPE_PATCH_FROM_APK:
                         doPatchFromApk();
                         promoteStaging();
+                        deleteHeldPartial(params.targetFile);
                         break;
                     case DownloadTaskParams.TASK_TYPE_PATCH_FROM_PPK:
                         doPatchFromPpk();
                         promoteStaging();
+                        deleteHeldPartial(params.targetFile);
                         break;
                     case DownloadTaskParams.TASK_TYPE_CLEANUP:
                         doCleanUp();

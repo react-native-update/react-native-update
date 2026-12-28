@@ -92,6 +92,7 @@ export const mockCore = ({
     rolledBackVersion: '',
     setLocalHashInfo: mock(() => {}),
     supportedDiffVersion: 2,
+    supportedSlowSwitchVersion: 0,
     getBundleHash: mock(() => ''),
     getCurrentVersionInfo: async () => ({}),
     ...overrides,

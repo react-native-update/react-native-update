@@ -1,5 +1,6 @@
 import type { UpdateErrorCode } from './error';
 import type { EventType } from './type';
+import { hostOf } from './updateFlowCore';
 
 // Server-side lifecycle event intake (POST {endpoint}/report/{appKey}); the
 // enum must stay in sync with the server's client_event_type. Only these five
@@ -80,4 +81,63 @@ export const truncateDetail = (detail?: string) => {
     return undefined;
   }
   return detail.slice(0, MAX_DETAIL_LENGTH);
+};
+
+/** One HTTP transfer in a download_speed report. */
+export interface TransferLeg {
+  /** The mirror's host, never the URL. */
+  host: string;
+  bytes: number;
+  durationMs: number;
+  /** Absent when no body byte arrived. */
+  firstByteMs?: number;
+  ok: boolean;
+  /** Given up for the next mirror because it was too slow. */
+  slow: boolean;
+}
+
+// An update rarely makes more transfers than this; the last ones are kept.
+const MAX_TRANSFER_LEGS = 8;
+
+/**
+ * The report's legs from the native getDownloadStats text. Transfers that
+ * moved nothing because the archive was already complete say nothing about a
+ * mirror and are left out; anything malformed is too. `redirects` maps a
+ * probed URL back to the mirror it came from: a CDN that redirects to its
+ * nodes is reported under the host the server knows it by.
+ */
+export const parseTransferLegs = (
+  stats: unknown,
+  redirects?: ReadonlyMap<string, string>
+): TransferLeg[] => {
+  let transfers: unknown;
+  try {
+    transfers = JSON.parse(String(stats));
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(transfers)) {
+    return [];
+  }
+  const legs: TransferLeg[] = [];
+  for (const transfer of transfers) {
+    const { url, bytes, durationMs, firstByteMs, ok, slow } = transfer ?? {};
+    if (
+      typeof url !== 'string' ||
+      typeof bytes !== 'number' ||
+      typeof durationMs !== 'number' ||
+      (ok && bytes <= 0)
+    ) {
+      continue;
+    }
+    legs.push({
+      host: hostOf((redirects?.get(url) ?? url).replace(/[?#].*$/, '')),
+      bytes,
+      durationMs,
+      ...(typeof firstByteMs === 'number' ? { firstByteMs } : {}),
+      ok: !!ok,
+      slow: !!slow,
+    });
+  }
+  return legs.slice(-MAX_TRANSFER_LEGS);
 };

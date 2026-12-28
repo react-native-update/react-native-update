@@ -302,6 +302,8 @@ Value HandleRoundResponse(const std::string& responseText,
               PlanAttempts(decision.Get("attempts"),
                            env.Get("currentVersion").Truthy(),
                            IsHttpsOnly(config.Get(kEndpoints))));
+    round.Set("slowSwitch",
+              Value::String(SlowSwitchPolicy(decision.Get("info"))));
     round.Set("activate", decision.Get("activate"));
     round.Set("hashInfo", VersionInfo(decision.Get("info")));
   } else {

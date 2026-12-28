@@ -88,6 +88,31 @@ for (const { name } of methods) {
   }
 }
 
+// The constants, optional ones included: a `?` in the spec is for the binaries
+// already shipped, not for leaving out a platform.
+const constantsBody = specBody.slice(
+  specBody.indexOf('getConstants'),
+  specBody.indexOf('\n  };')
+);
+const constants = [...constantsBody.matchAll(/^\s{4}(\w+)\??:/gm)].map(
+  (match) => match[1]
+);
+if (constants.length < 10) {
+  console.error('check-native-spec-parity: failed to parse getConstants');
+  process.exit(1);
+}
+for (const name of constants) {
+  if (!has(androidModule, new RegExp(`constants\\.put\\("${name}"`))) {
+    problems.push(`android: constant ${name} missing`);
+  }
+  if (!has(ios, new RegExp(`ret\\[@"${name}"\\]`))) {
+    problems.push(`ios: constant ${name} missing`);
+  }
+  if (!has(harmonyTs, new RegExp(`^\\s{6}${name}[,:]`, 'm'))) {
+    problems.push(`harmony/ets: constant ${name} missing`);
+  }
+}
+
 if (problems.length > 0) {
   console.error(
     `check-native-spec-parity: ${problems.length} problem(s) across ` +
@@ -99,6 +124,7 @@ if (problems.length > 0) {
   process.exit(1);
 }
 console.log(
-  `check-native-spec-parity: ${methods.length} spec methods present on ` +
+  `check-native-spec-parity: ${methods.length} spec methods and ` +
+    `${constants.length} constants present on ` +
     'android, ios and harmony'
 );

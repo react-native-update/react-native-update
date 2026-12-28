@@ -27,6 +27,9 @@ class DownloadTaskParams {
     // Absolute System.nanoTime deadline for orchestrated cold-start downloads;
     // 0 keeps the normal public API's 10-minute per-call timeout.
     long        deadlineNanos;
+    // The slowSwitch policy (SlowTransfer) under which this download may be
+    // given up with DOWNLOAD_SLOW; null or empty: never.
+    String      slowSwitch;
     File        targetFile;
     File        unzipDirectory;
     File        originDirectory;

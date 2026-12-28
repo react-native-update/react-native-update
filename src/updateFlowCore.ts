@@ -365,6 +365,52 @@ export function isMirrorRetryableCode(code?: string): boolean {
 }
 
 /**
+ * The policy text to hand to a download that may be given up as too slow
+ * (DOWNLOAD_SLOW), '' when the server turned slow-mirror switching off. A
+ * response without a slowSwitch object leaves it on with the native defaults
+ * (cpp/patch_core/slow_transfer.h fills in every missing threshold).
+ *
+ * The rest of the rule belongs to the executor, the same one here
+ * (src/clientDownload.ts) and in the native round (round_engine.cpp): only
+ * when another mirror follows in the list, at most once per update, never
+ * while a crash is being held.
+ */
+export function slowSwitchPolicy(info: CheckResult): string {
+  const policy: unknown = info.slowSwitch;
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+    return policy === false ? '' : '{}';
+  }
+  return (policy as { enabled?: unknown }).enabled === false
+    ? ''
+    : JSON.stringify(policy);
+}
+
+/** The host[:port] of an absolute URL, credentials dropped. */
+export const hostOf = (url: string): string => {
+  const scheme = url.indexOf('://');
+  const start = scheme < 0 ? 0 : scheme + 3;
+  const end = url.indexOf('/', start);
+  const authority = url.slice(start, end < 0 ? undefined : end);
+  return authority.slice(authority.lastIndexOf('@') + 1);
+};
+
+/**
+ * The mirrors of one artifact after `slowUrl` was given up as too slow: those
+ * on its host go last. They stay in the list because a slow mirror still
+ * beats a failed update. `mirrorOf` gives the configured URL of one that was
+ * redirected.
+ */
+export function demoteSlowMirror(
+  urls: string[],
+  slowUrl: string,
+  mirrorOf: (url: string) => string = (url) => url
+): string[] {
+  const slowHost = hostOf(slowUrl);
+  const isSlow = (url: string) => hostOf(mirrorOf(url)) === slowHost;
+  return [...urls.filter((url) => !isSlow(url)), ...urls.filter(isSlow)];
+}
+
+/**
  * Schema gate for a checkUpdate response (mirrors C++ IsValidCheckResult): a
  * JSON object carrying at least one verdict field of the expected type —
  * `upToDate` / `update` / `expired` (boolean) or `paused` (string). A 200
@@ -414,6 +460,10 @@ export function resolveCheckResult(
       };
       if (rootResult.paths) {
         info.paths = rootResult.paths;
+      }
+      // false (off) must not turn into absent (on).
+      if (rootResult.slowSwitch !== undefined) {
+        info.slowSwitch = rootResult.slowSwitch;
       }
       return info;
     }

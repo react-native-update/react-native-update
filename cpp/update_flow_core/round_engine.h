@@ -64,7 +64,10 @@ constexpr double kQueryCallTimeoutMs = 15 * 1000;
 //   http            url, post, body (when post), timeoutMs, callTimeoutMs
 //   checkInstalled  hash
 //   download        strategy ("diff", "pdiff" or "full"), url, hash,
-//                   originHash (diff only), deadline (monotonic ms)
+//                   originHash (diff only), deadline (monotonic ms),
+//                   slowSwitch (only when the attempt may be given up as too
+//                   slow, with DOWNLOAD_SLOW: the policy text for
+//                   patch_core/slow_transfer.h)
 //   commit          hash and hashInfo (the version info as JSON text; both ""
 //                   when only the response cache is committed), activate,
 //                   cache, resetGeneration, configGeneration — one atomic

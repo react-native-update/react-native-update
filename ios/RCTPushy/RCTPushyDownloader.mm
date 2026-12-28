@@ -1,7 +1,9 @@
 #import "RCTPushyDownloader.h"
 #import "RCTPushyCommon.h"
 #include "../../cpp/patch_core/archive_limits.h"
+#include "../../cpp/patch_core/error_codes.h"
 #include "../../cpp/patch_core/resume_plan.h"
+#include "../../cpp/patch_core/slow_transfer.h"
 
 // Cross-launch resumable download (NATIVE_CHECKUPDATE_DESIGN §11.4): a data
 // task streams the archive straight into savePath (a download task's
@@ -50,6 +52,79 @@ static void RCTPushyDeleteResumeSidecar(NSString *savePath) {
 void RCTPushyDiscardArchive(NSString *path) {
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
     RCTPushyDeleteResumeSidecar(path);
+}
+
+static BOOL RCTPushyWriteSidecarText(NSString *savePath, NSString *text) {
+    return [text writeToFile:RCTPushyResumeSidecarPath(savePath)
+                  atomically:YES
+                    encoding:NSUTF8StringEncoding
+                       error:nil];
+}
+
+// What a mirror given up as too slow had delivered; its sidecar's existence
+// records the switch (cpp/patch_core/slow_transfer.h).
+static NSString *RCTPushyHeldPath(NSString *savePath) {
+    return [savePath stringByAppendingString:@".held"];
+}
+
+static BOOL RCTPushyRename(NSString *from, NSString *to) {
+    return rename(from.fileSystemRepresentation, to.fileSystemRepresentation) == 0;
+}
+
+// Records the switch away from a slow mirror and moves its partial aside. NO
+// when that failed and the download should stay where it is.
+static BOOL RCTPushyHoldPartial(NSString *savePath) {
+    NSString *held = RCTPushyHeldPath(savePath);
+    // The record must never vouch for bytes that were there before.
+    if (RCTPushyFileSize(held) >= 0
+        && ![[NSFileManager defaultManager] removeItemAtPath:held error:nil]) {
+        return NO;
+    }
+    // The sidecar first: dying in between must not lose the record, and until
+    // the rename the partial is still in place.
+    if (!RCTPushyWriteSidecarText(held, RCTPushyReadSidecarText(savePath))) {
+        return NO;
+    }
+    if (RCTPushyFileSize(savePath) >= 0 && !RCTPushyRename(savePath, held)) {
+        return NO;
+    }
+    RCTPushyDeleteResumeSidecar(savePath);
+    return YES;
+}
+
+// Whether a mirror was given up for this archive before. If its partial can
+// be continued from url it is first put back, in place of what another mirror
+// left.
+static BOOL RCTPushyRestoreHeldPartial(NSString *savePath, NSString *url) {
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSString *held = RCTPushyHeldPath(savePath);
+    NSString *record = RCTPushyResumeSidecarPath(held);
+    if (![files fileExistsAtPath:record]) {
+        return NO;
+    }
+    // The regular cleanup goes by age; the record has to outlive every
+    // attempt at this archive.
+    [files setAttributes:@{NSFileModificationDate: [NSDate date]}
+            ofItemAtPath:record
+                   error:nil];
+    const long long heldSize = RCTPushyFileSize(held);
+    if (heldSize >= 0) {
+        NSString *sidecarText = RCTPushyReadSidecarText(held);
+        NSDictionary *plan = RCTPushyResumeDecision(pushy::resume::PlanRequestJson(
+            RCTPushyStd(sidecarText), RCTPushyStd(url), heldSize));
+        if (plan != nil && ![plan[@"action"] isEqualToString:@"fresh"]) {
+            // The rename comes last: until then the held files stay complete,
+            // and a sidecar never describes other bytes.
+            RCTPushyDiscardArchive(savePath);
+            RCTPushyWriteSidecarText(savePath, sidecarText);
+            RCTPushyRename(held, savePath);
+        }
+    }
+    return YES;
+}
+
+void RCTPushyDeleteHeldPartial(NSString *path) {
+    RCTPushyDiscardArchive(RCTPushyHeldPath(path));
 }
 
 BOOL RCTPushyIsHttpsDowngrade(NSURL *from, NSURL *to) {
@@ -125,13 +200,26 @@ NSString *RCTPushyFreeSpaceShortfall(NSString *path, long long bytesToWrite) {
 // receivedBytes up to which free disk has been probed for (unknown-length
 // bodies; 0 = probe before the first write)
 @property (nonatomic, assign) long long freeSpaceReservedUntil;
+// Slow-mirror switching (cpp/patch_core/slow_transfer.h). Once the request
+// is out, everything here is touched on the session's delegate queue only.
+@property (nonatomic, copy) NSString *slowSwitch;
+@property (nonatomic, copy) BOOL (^mayGiveUp)(void);
+@property (nonatomic, copy) void (^transferHandler)(NSDictionary *);
+@property (nonatomic, strong) dispatch_source_t slowTimer;
+@property (nonatomic, copy) NSString *slowState;
+@property (nonatomic, assign) BOOL givenUp;
+@property (nonatomic, assign) NSTimeInterval transferStart;  // 0: no request out
+@property (nonatomic, assign) NSTimeInterval firstByteAt;    // 0: none yet
 @end
 
 @implementation RCTPushyDownloader
 
 + (void)download:(NSString *)downloadPath savePath:(NSString *)savePath
 timeoutInterval:(NSTimeInterval)timeoutInterval
+slowSwitch:(NSString *)slowSwitch
+mayGiveUp:(BOOL (^)(void))mayGiveUp
 progressHandler:(void (^)(long long receivedBytes, long long totalBytes))progressHandler
+transferHandler:(void (^)(NSDictionary *transfer))transferHandler
 completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
 {
     NSAssert(downloadPath, @"no download path");
@@ -143,6 +231,9 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
     downloader.savePath = savePath;
     downloader.urlString = downloadPath;
     downloader.timeoutInterval = timeoutInterval;
+    downloader.slowSwitch = slowSwitch;
+    downloader.mayGiveUp = mayGiveUp;
+    downloader.transferHandler = transferHandler;
 
     [downloader startTransfer];
 }
@@ -159,6 +250,9 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
         return;
     }
 
+    if (RCTPushyRestoreHeldPartial(self.savePath, self.urlString)) {
+        self.slowSwitch = @"";
+    }
     // What to request is the shared core's decision (pushy::resume).
     NSString *sidecarText = self.retriedFromZero ? @"" : RCTPushyReadSidecarText(self.savePath);
     long long partialSize = RCTPushyFileSize(self.savePath);
@@ -204,7 +298,94 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
                                             delegateQueue:nil];
 
     NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request];
+    [self beginTransfer:task];
     [task resume];
+}
+
+// Starts measuring the request about to go out and, with a policy, watching
+// it. The timer runs whether or not data arrives; each tick then judges on
+// the delegate queue, where the counters live.
+- (void)beginTransfer:(NSURLSessionDataTask *)task
+{
+    self.transferStart = [NSProcessInfo processInfo].systemUptime;
+    self.firstByteAt = 0;
+    self.slowState = @"";
+    if (self.slowSwitch.length == 0) {
+        return;
+    }
+    [self isTransferSlow];
+    NSURLSession *session = self.session;
+    dispatch_source_t timer = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    const uint64_t interval = pushy::slow::kTickMs * NSEC_PER_MSEC;
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
+                              interval, interval / 10);
+    __weak RCTPushyDownloader *weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        [session.delegateQueue addOperationWithBlock:^{
+            [weakSelf checkTransfer:task ofSession:session];
+        }];
+    });
+    self.slowTimer = timer;
+    dispatch_resume(timer);
+}
+
+- (void)checkTransfer:(NSURLSessionDataTask *)task ofSession:(NSURLSession *)session
+{
+    if (session != self.session || self.finished || self.fileError != nil
+        || ![self isTransferSlow] || (self.mayGiveUp != nil && !self.mayGiveUp())) {
+        return;
+    }
+    self.givenUp = YES;
+    self.fileError = [NSError errorWithDomain:RCTPushyErrorDomain
+                                         code:-1
+                                     userInfo:@{
+        NSLocalizedDescriptionKey:
+            [NSString stringWithFormat:@"mirror too slow: %@", self.urlString],
+        RCTPushyErrorCodeKey: @(pushy::error_codes::kDownloadSlow),
+    }];
+    [task cancel];
+}
+
+- (BOOL)isTransferSlow
+{
+    try {
+        const std::string state = pushy::slow::StepJson(
+            RCTPushyStd(self.slowSwitch), RCTPushyStd(self.slowState),
+            [NSProcessInfo processInfo].systemUptime * 1000, (double)self.baseOffset,
+            (double)self.receivedBytes,
+            self.expectedTotal > 0 ? (double)self.expectedTotal : -1);
+        self.slowState = @(state.c_str());
+        return [RCTPushyResumeDecision(state)[@"slow"] boolValue];
+    } catch (const std::exception &) {
+        // Not being able to judge must not cost the download.
+        return NO;
+    }
+}
+
+// The request is over: stops watching and reports what was measured.
+- (void)endTransfer:(BOOL)ok
+{
+    if (self.slowTimer != nil) {
+        dispatch_source_cancel(self.slowTimer);
+        self.slowTimer = nil;
+    }
+    if (self.transferStart <= 0 || self.transferHandler == nil) {
+        return;
+    }
+    const NSTimeInterval start = self.transferStart;
+    self.transferStart = 0;
+    NSMutableDictionary *transfer = [@{
+        @"url": self.urlString,
+        @"bytes": @(self.receivedBytes),
+        @"durationMs": @((long long)(([NSProcessInfo processInfo].systemUptime - start) * 1000)),
+        @"ok": @(ok),
+        @"slow": @(self.givenUp),
+    } mutableCopy];
+    if (self.firstByteAt > 0) {
+        transfer[@"firstByteMs"] = @((long long)((self.firstByteAt - start) * 1000));
+    }
+    self.transferHandler(transfer);
 }
 
 - (void)writeSidecarWithTotal:(long long)total
@@ -234,16 +415,30 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
     if (self.finished) {
         return;
     }
+    [self closeFileHandle];
+    if (self.givenUp && !RCTPushyHoldPartial(self.savePath)) {
+        // Not without keeping what is here: go on with this mirror.
+        [self endTransfer:NO];
+        self.slowSwitch = @"";
+        self.givenUp = NO;
+        self.fileError = nil;
+        self.retriedFromZero = NO;
+        [self resetTransfer];
+        [self startTransfer];
+        return;
+    }
     self.finished = YES;
 
-    [self closeFileHandle];
     if (self.discardPartial) {
         RCTPushyDiscardArchive(self.savePath);
     }
 
+    [self endTransfer:error == nil];
     void (^completionHandler)(NSString *, NSError *) = self.completionHandler;
     self.progressHandler = nil;
     self.completionHandler = nil;
+    self.transferHandler = nil;
+    self.mayGiveUp = nil;
     self.fileError = nil;
 
     [self.session finishTasksAndInvalidate];
@@ -266,7 +461,17 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
 // from the superseded session are ignored via the session-identity guards.
 - (void)restartFromZero
 {
+    [self endTransfer:NO];
     self.retriedFromZero = YES;
+    [self closeFileHandle];
+    RCTPushyDiscardArchive(self.savePath);
+    [self resetTransfer];
+    [self startTransfer];
+}
+
+// Forgets the request that is over, so that startTransfer can issue another.
+- (void)resetTransfer
+{
     self.sidecarText = @"";
     self.resumeOffset = 0;
     self.baseOffset = 0;
@@ -276,11 +481,8 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
     self.encodedBody = NO;
     self.lastReportedPercentage = 0;
     self.lastReportedBytes = 0;
-    [self closeFileHandle];
-    RCTPushyDiscardArchive(self.savePath);
     [self.session finishTasksAndInvalidate];
     self.session = nil;
-    [self startTransfer];
 }
 
 #pragma mark - session delegate
@@ -498,6 +700,9 @@ didReceiveResponse:(NSURLResponse *)response
                              code:-1];
         [dataTask cancel];
         return;
+    }
+    if (self.receivedBytes == 0 && data.length > 0) {
+        self.firstByteAt = [NSProcessInfo processInfo].systemUptime;
     }
     self.receivedBytes += data.length;
 

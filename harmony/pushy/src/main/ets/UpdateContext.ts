@@ -799,6 +799,7 @@ export class UpdateContext {
     url: string,
     hash: string,
     deadlineUptimeMs: number = 0,
+    slowSwitch: string = '',
   ): Promise<void> {
     const params = this.createTaskParams(
       DownloadTaskParams.TASK_TYPE_PATCH_FULL,
@@ -808,6 +809,7 @@ export class UpdateContext {
     params.targetFile = `${this.rootDir}/${hash}.ppk`;
     params.unzipDirectory = `${this.rootDir}/${hash}`;
     params.deadlineUptimeMs = deadlineUptimeMs;
+    params.slowSwitch = slowSwitch;
     await this.executeTask(params);
   }
 
@@ -816,6 +818,7 @@ export class UpdateContext {
     hash: string,
     originHash: string,
     deadlineUptimeMs: number = 0,
+    slowSwitch: string = '',
   ): Promise<void> {
     const params = this.createTaskParams(
       DownloadTaskParams.TASK_TYPE_PATCH_FROM_PPK,
@@ -827,6 +830,7 @@ export class UpdateContext {
     params.unzipDirectory = `${this.rootDir}/${hash}`;
     params.originDirectory = `${this.rootDir}/${params.originHash}`;
     params.deadlineUptimeMs = deadlineUptimeMs;
+    params.slowSwitch = slowSwitch;
     await this.executeTask(params);
   }
 
@@ -834,6 +838,7 @@ export class UpdateContext {
     url: string,
     hash: string,
     deadlineUptimeMs: number = 0,
+    slowSwitch: string = '',
   ): Promise<void> {
     const params = this.createTaskParams(
       DownloadTaskParams.TASK_TYPE_PATCH_FROM_APP,
@@ -843,6 +848,7 @@ export class UpdateContext {
     params.targetFile = `${this.rootDir}/${hash}${PACKAGE_DELTA_SUFFIX}`;
     params.unzipDirectory = `${this.rootDir}/${hash}`;
     params.deadlineUptimeMs = deadlineUptimeMs;
+    params.slowSwitch = slowSwitch;
     await this.executeTask(params);
   }
 

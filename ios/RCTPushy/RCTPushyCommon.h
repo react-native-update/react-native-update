@@ -26,3 +26,7 @@ PUSHY_HIDDEN BOOL RCTPushyIsHttpsDowngrade(NSURL *from, NSURL *to);
 // (RCTPushyResumeSidecarPath): nothing may survive to vouch for bytes that
 // are gone.
 PUSHY_HIDDEN void RCTPushyDiscardArchive(NSString *path);
+
+// Drops what was kept of a mirror given up as too slow, and the record of it
+// (cpp/patch_core/slow_transfer.h): the archive is installed.
+PUSHY_HIDDEN void RCTPushyDeleteHeldPartial(NSString *path);

@@ -28,6 +28,7 @@ const UPDATE_ERROR_CODES = [
   // <generated:native-error-codes> (scripts/contract.ts; bun scripts/generate-contract.ts)
   'INVALID_OPTIONS',
   'DOWNLOAD_FAILED',
+  'DOWNLOAD_SLOW',
   'PATCH_FAILED',
   'FILE_OPERATION_FAILED',
   'SWITCH_VERSION_FAILED',

@@ -3,6 +3,7 @@
 #include "../../cpp/patch_core/error_codes.h"
 #include "../../cpp/patch_core/hbc_transform_wire.h"
 #include "../../cpp/patch_core/patch_core.h"
+#include "../../cpp/patch_core/slow_transfer.h"
 
 // use_frameworks! 构建里 React 头文件只有 <React/…> 框架形式可见,引号形式的
 // __has_include 会探测失败;漏掉框架形式会让重启变成无声 no-op(切版本后不
@@ -194,6 +195,7 @@ RCT_EXPORT_MODULE(RCTPushy);
         // 原生 patch 内核可消费的 diff 轨道版本(2 = hdiffv2 轨道),
         // JS 随 checkUpdate 以 diffV 上报,服务端按能力门控下发
         ret[@"supportedDiffVersion"] = @(pushy::hbc::kSupportedDiffVersion);
+        ret[@"supportedSlowSwitchVersion"] = @(pushy::slow::kSupportedVersion);
         NSString *currentVersion = PushyFromStdString(state.current_version);
         ret[@"currentVersion"] = currentVersion;
         if (currentVersion != nil) {
@@ -327,6 +329,13 @@ RCT_EXPORT_METHOD(downloadPatchFromPpk:(NSDictionary *)options
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
     [self fetchPackage:PushyTypePatchFromPpk options:options resolver:resolve rejecter:reject];
+}
+
+RCT_EXPORT_METHOD(getDownloadStats:(NSString *)hash
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+    resolve(PushyTakeTransfers(hash ?: @""));
 }
 
 RCT_EXPORT_METHOD(downloadAndInstallApk:(NSDictionary *)options

@@ -34,6 +34,7 @@ import {
 } from './InstallRecord';
 import {
   ERROR_DOWNLOAD_FAILED,
+  ERROR_DOWNLOAD_SLOW,
   ERROR_FILE_OPERATION_FAILED,
   ERROR_INVALID_OPTIONS,
   ERROR_DELTA_FAILED,
@@ -41,6 +42,7 @@ import {
   getErrorMessage,
   toPushyError,
 } from './ErrorCodes';
+import { TransferMonitor, recordTransfer } from './SlowTransfer';
 import { BUNDLE_DELTA_ENTRY } from './Texts';
 
 // 连接超时,与 Android DownloadTask 的 connectTimeout(15s)一致。
@@ -144,13 +146,15 @@ export class DownloadTask {
   private async writeSidecarText(
     targetFile: string,
     text: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       const encoded = new util.TextEncoder().encodeInto(text);
       await this.writeFileContent(this.resumeSidecarPath(targetFile), encoded);
+      return true;
     } catch (e) {
       // 非致命:没有 sidecar,下次从零开始。
       logger.error(TAG, `Failed to persist resume sidecar: ${getErrorMessage(e)}`);
+      return false;
     }
   }
 
@@ -170,6 +174,79 @@ export class DownloadTask {
       logger.error(TAG, `Failed to delete archive: ${getErrorMessage(e)}`);
     }
     await this.deleteResumeSidecar(targetFile);
+  }
+
+  // 因太慢被放弃的线路已下载的部分;它的 sidecar 存在即表示已换过线
+  // (cpp/patch_core/slow_transfer.h)。
+  private heldPath(targetFile: string): string {
+    return `${targetFile}.held`;
+  }
+
+  /** 记下换线并把 partial 挪到一旁;失败返回 false,此时应留在原线路。 */
+  private async holdPartial(targetFile: string): Promise<boolean> {
+    const held = this.heldPath(targetFile);
+    try {
+      // 记录绝不能替原先就在那里的字节背书。
+      await unlinkIfExists(held);
+      // 先写 sidecar:死在两步之间不能丢掉记录,而 rename 之前 partial 仍在
+      // 原处。
+      if (
+        !(await this.writeSidecarText(
+          held,
+          await this.readSidecarText(targetFile),
+        ))
+      ) {
+        return false;
+      }
+      if (fileIo.accessSync(targetFile)) {
+        await fileIo.rename(targetFile, held);
+      }
+    } catch (e) {
+      logger.error(TAG, `Failed to hold partial: ${getErrorMessage(e)}`);
+      return false;
+    }
+    await this.deleteResumeSidecar(targetFile);
+    return true;
+  }
+
+  /**
+   * 这个归档是否已换过线。保留的 partial 若能从 url 续传,先把它放回原处,
+   * 取代另一条线路留下的内容。
+   */
+  private async restoreHeldPartial(
+    targetFile: string,
+    url: string,
+  ): Promise<boolean> {
+    const held = this.heldPath(targetFile);
+    const record = this.resumeSidecarPath(held);
+    if (!fileIo.accessSync(record)) {
+      return false;
+    }
+    try {
+      // 常规清理按修改时间:只要还在下载这个归档,记录就不能过期。
+      fileIo.utimes(record, Date.now());
+    } catch (e) {
+      logger.error(TAG, `Failed to touch ${record}: ${getErrorMessage(e)}`);
+    }
+    if (fileIo.accessSync(held)) {
+      const sidecarText = await this.readSidecarText(held);
+      const plan = JSON.parse(
+        NativePatchCore.resumePlanRequest(
+          sidecarText,
+          url,
+          (await fileIo.stat(held)).size,
+        ),
+      ) as ResumeRequestPlan;
+      if (plan.action !== 'fresh') {
+        // rename 放最后:在那之前保留的两个文件始终完整,sidecar 也绝不会
+        // 描述别的字节。
+        await unlinkIfExists(targetFile);
+        await this.deleteResumeSidecar(targetFile);
+        await this.writeSidecarText(targetFile, sidecarText);
+        await fileIo.rename(held, targetFile);
+      }
+    }
+    return true;
   }
 
   // fileIo.rmdir 本身递归删除整个目录树;文件走 unlink。
@@ -411,11 +488,30 @@ export class DownloadTask {
     this.hash = params.hash;
     // 跨启动断点续传(§11.4):砖机每次启动只有几百毫秒,每个已到手的字节
     // 都必须在进程死亡后仍然算数、单调累积。
-    const outcome = await this.transferArchive(params, true);
+    const switched = await this.restoreHeldPartial(params.targetFile, params.url);
+    try {
+      await this.downloadFrom(params, switched ? '' : params.slowSwitch);
+    } catch (error) {
+      if (
+        toPushyError(error, ERROR_DOWNLOAD_FAILED).code !== ERROR_DOWNLOAD_SLOW ||
+        (await this.holdPartial(params.targetFile))
+      ) {
+        throw error;
+      }
+      await this.downloadFrom(params, '');
+    }
+    this.downloadPhaseCompleted = true;
+  }
+
+  private async downloadFrom(
+    params: DownloadTaskParams,
+    slowSwitch: string,
+  ): Promise<void> {
+    const outcome = await this.transferArchive(params, true, slowSwitch);
     if (outcome === 'staleRange') {
       // 416 且本地 partial 与服务端不再匹配:删掉重来,仅此一次。
       await this.deleteArchiveAndSidecar(params.targetFile);
-      const retry = await this.transferArchive(params, false);
+      const retry = await this.transferArchive(params, false, slowSwitch);
       if (retry !== 'done') {
         throw createPushyError(
           ERROR_DOWNLOAD_FAILED,
@@ -423,12 +519,12 @@ export class DownloadTask {
         );
       }
     }
-    this.downloadPhaseCompleted = true;
   }
 
   private async transferArchive(
     params: DownloadTaskParams,
     allowResume: boolean,
+    slowSwitch: string,
   ): Promise<'done' | 'staleRange'> {
     const httpRequest = http.createHttp();
     let writer: fileIo.File | null = null;
@@ -542,6 +638,23 @@ export class DownloadTask {
     };
 
     let freeSpaceReservedUntil = 0;
+    // 太慢时让整次传输失败;finally 里销毁请求,partial 随后由 holdPartial 保留。
+    let slowReject: ((error: Error) => void) | null = null;
+    const slowPromise = new Promise<never>((_, reject) => {
+      slowReject = reject;
+    });
+    // 可能在没有订阅者时 reject(响应头已到、还在做鉴权 IO):标记为已处理,
+    // 后面的 race 仍会抛出它。
+    slowPromise.catch(() => {});
+    const monitor = new TransferMonitor(slowSwitch, () => {
+      if (slowReject) {
+        slowReject(
+          createPushyError(ERROR_DOWNLOAD_SLOW, `Mirror too slow: ${params.url}`),
+        );
+      }
+    });
+    let transferred = false;
+
     const enqueueWrite = (data: ArrayBuffer) => {
       received += data.byteLength;
       if (!writeError && baseOffset + received > MAX_ARCHIVE_BYTES) {
@@ -679,6 +792,7 @@ export class DownloadTask {
 
       httpRequest.on('dataReceive', (data: ArrayBuffer) => {
         refreshWatchdog();
+        monitor.addReceived(data.byteLength);
         if (writeError || discardBody) {
           return;
         }
@@ -734,6 +848,7 @@ export class DownloadTask {
           header: requestHeader,
         }),
         deadlinePromise,
+        slowPromise,
       ]);
 
       if (resumeOffset > 0 && responseCode === 206) {
@@ -790,6 +905,7 @@ export class DownloadTask {
       }
       baseOffset = decision.base ?? 0;
       totalAll = decision.total ?? 0;
+      monitor.setArchive(baseOffset, totalAll);
       if (decision.append) {
         writer = await fileIo.open(
           params.targetFile,
@@ -842,7 +958,13 @@ export class DownloadTask {
       // 时 reject（unhandled rejection），且 promise 一经 reject 无法复活——
       // 即使随后数据正常流入，race 也必然以 "Download stalled" 失败。
       refreshWatchdog();
-      await Promise.race([dataEndPromise, inactivityPromise, deadlinePromise]);
+      await Promise.race([
+        dataEndPromise,
+        inactivityPromise,
+        deadlinePromise,
+        slowPromise,
+      ]);
+      monitor.stop();
       // dataEnd 之后响应头必然已到齐,此时才能可靠判定编码。
       const finalEncoded =
         !!contentEncodingHeader &&
@@ -868,11 +990,13 @@ export class DownloadTask {
         // 编码传输不可续传:盘上是解码后的字节,编码域的长度与偏移都失效。
         await this.deleteResumeSidecar(params.targetFile);
       }
+      transferred = true;
       return 'done';
     } catch (error) {
       logger.error(TAG, `Download failed: ${getErrorMessage(error)}`);
       throw toPushyError(error, ERROR_DOWNLOAD_FAILED);
     } finally {
+      recordTransfer(params.hash, monitor.finish(params.url, transferred));
       clearWatchdog();
       if (deadlineTimer !== null) {
         clearTimeout(deadlineTimer);
@@ -882,6 +1006,10 @@ export class DownloadTask {
       if (release) {
         release();
       }
+      // 换线会立刻重开同一个归档:先停收数据、等在途写入落定再关文件,
+      // 旧响应的字节不能写进新的归档。
+      discardBody = true;
+      await writeQueue;
       try {
         await closeWriter();
       } catch (closeError) {
@@ -1077,6 +1205,7 @@ export class DownloadTask {
           );
       }
       await this.promoteStaging(params);
+      await this.deleteArchiveAndSidecar(this.heldPath(params.targetFile));
     } catch (rawError) {
       // 稳定错误码:下载阶段的失败是 DOWNLOAD_FAILED;归档收齐之后的失败
       // (解压/hpatch/资源拷贝含 copiesCrc 校验/完成记录)一律 PATCH_FAILED,

@@ -16,6 +16,7 @@ import {
 import {
   resolveServerEventHash,
   resolveServerEventType,
+  type TransferLeg,
   truncateDetail,
 } from './telemetry';
 import type { ClientOptions, EventType, UpdateCheckState } from './type';
@@ -279,6 +280,8 @@ export class Reporter {
     hash: string;
     detail?: string;
     error?: SerializedException;
+    legs?: TransferLeg[];
+    cInfo?: Record<string, unknown>;
   }) => {
     const { appKey } = this.host.options;
     const endpoint = this.host.telemetryEndpoint();
@@ -298,6 +301,30 @@ export class Reporter {
     }).catch((e: any) => {
       log('telemetry report failed:', e?.message || e);
     });
+  };
+
+  /**
+   * How fast each mirror delivered during one update, sent only when the
+   * server asks for it (slowSwitch.report). Comparing the transfers before
+   * and after a switch tells a slow mirror from a slow network. Its own
+   * report type: it never counts as a lifecycle event. Mirrors appear by host
+   * only, and the device id stays out.
+   */
+  reportDownloadSpeed = (hash: string, legs: TransferLeg[]) => {
+    try {
+      if (__DEV__ || this.host.options.disableTelemetry || !legs.length) {
+        return;
+      }
+      const { rnu, rn, os } = cInfo;
+      this.postReport({
+        type: 'download_speed',
+        hash,
+        cInfo: { rnu, rn, os },
+        legs,
+      });
+    } catch (e: any) {
+      log('telemetry error:', e?.message || e);
+    }
   };
 
   throwIfEnabled = (e: Error) => {

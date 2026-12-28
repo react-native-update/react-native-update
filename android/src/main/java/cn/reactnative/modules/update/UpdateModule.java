@@ -9,6 +9,7 @@ import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactMethod;
 import com.facebook.react.bridge.ReadableMap;
+import com.facebook.react.bridge.ReadableType;
 import java.util.HashMap;
 import java.util.Map;
 import org.json.JSONException;
@@ -26,6 +27,7 @@ import org.json.JSONTokener;
 public class UpdateModule extends NativePushySpec {
     // Download URL option key, stored encoded.
     private static final String OPTION_URL = Texts.OPTION_URL_KEY;
+    private static final String OPTION_SLOW_SWITCH = "slowSwitch";
 
     private final ReactApplicationContext reactContext;
     private final UpdateContext updateContext;
@@ -73,6 +75,7 @@ public class UpdateModule extends NativePushySpec {
             Log.e(Texts.LOG_TAG, "supportedDiffVersion missing from the native library", e);
         }
         constants.put("supportedDiffVersion", supportedDiffVersion);
+        constants.put("supportedSlowSwitchVersion", SlowTransfer.SUPPORTED_VERSION);
         return constants;
     }
 
@@ -114,6 +117,18 @@ public class UpdateModule extends NativePushySpec {
         return value;
     }
 
+    /**
+     * The optional slowSwitch policy; null (absent, or not a string) means
+     * the download is never given up as too slow — a JS bundle from before
+     * the option gets the behavior it knows.
+     */
+    @Nullable
+    private static String readSlowSwitch(ReadableMap options) {
+        return options.hasKey(OPTION_SLOW_SWITCH)
+            && options.getType(OPTION_SLOW_SWITCH) == ReadableType.String
+            ? options.getString(OPTION_SLOW_SWITCH) : null;
+    }
+
     private static boolean isValidHashInfo(@Nullable String json) {
         if (json == null) {
             return false;
@@ -150,7 +165,8 @@ public class UpdateModule extends NativePushySpec {
         if (hash == null) {
             return;
         }
-        updateContext.downloadFullUpdate(url, hash, downloadListener(promise), 0);
+        updateContext.downloadFullUpdate(
+            url, hash, downloadListener(promise), 0, readSlowSwitch(options));
     }
 
     @ReactMethod
@@ -210,7 +226,8 @@ public class UpdateModule extends NativePushySpec {
         if (hash == null) {
             return;
         }
-        updateContext.downloadPatchFromApk(url, hash, downloadListener(promise), 0);
+        updateContext.downloadPatchFromApk(
+            url, hash, downloadListener(promise), 0, readSlowSwitch(options));
     }
 
     @ReactMethod
@@ -228,7 +245,8 @@ public class UpdateModule extends NativePushySpec {
         if (originHash == null) {
             return;
         }
-        updateContext.downloadPatchFromPpk(url, hash, originHash, downloadListener(promise), 0);
+        updateContext.downloadPatchFromPpk(
+            url, hash, originHash, downloadListener(promise), 0, readSlowSwitch(options));
     }
 
     @ReactMethod
@@ -315,6 +333,16 @@ public class UpdateModule extends NativePushySpec {
     public void getNativeCheckCache(final Promise promise) {
         String cached = updateContext.getNativeCheckCache();
         promise.resolve(cached == null ? "" : cached);
+    }
+
+    /**
+     * The measured transfers of this process for one version, removed as they
+     * are read (DownloadStats). A JSON array; never rejects.
+     */
+    @ReactMethod
+    @Override
+    public void getDownloadStats(final String hash, final Promise promise) {
+        promise.resolve(DownloadStats.take(hash));
     }
 
     /**

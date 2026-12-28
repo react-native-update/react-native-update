@@ -72,7 +72,8 @@ bool IsHttpsOnly(const flowjson::Value& endpoints);
 
 // HandleResponse for the round, plus what each commit needs:
 //   {action: "none", reason, cache}
-//   {action: "download", hash, attempts, activate, hashInfo, cache}
+//   {action: "download", hash, attempts, slowSwitch, activate,
+//    hashInfo, cache}
 // attempts are planned for this device: no diff attempt without a running
 // version (env.currentVersion falsy), no cleartext http:// URL when the
 // config IsHttpsOnly; strategies left without a URL are dropped. hashInfo is

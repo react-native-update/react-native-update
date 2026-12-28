@@ -11,6 +11,7 @@ import { revealText } from './Texts';
 // <generated:error-codes> (scripts/contract.ts; bun scripts/generate-contract.ts)
 export const ERROR_INVALID_OPTIONS = 'INVALID_OPTIONS';
 export const ERROR_DOWNLOAD_FAILED = 'DOWNLOAD_FAILED';
+export const ERROR_DOWNLOAD_SLOW = 'DOWNLOAD_SLOW';
 export const ERROR_DELTA_FAILED = revealText('0a36c0f286b44e640b1339dd');
 export const ERROR_FILE_OPERATION_FAILED = 'FILE_OPERATION_FAILED';
 export const ERROR_SWITCH_VERSION_FAILED = 'SWITCH_VERSION_FAILED';

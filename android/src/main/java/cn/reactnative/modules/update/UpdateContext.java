@@ -329,10 +329,12 @@ public class UpdateContext {
     /**
      * Params shared by every download task. deadlineNanos is an absolute
      * System.nanoTime deadline for orchestrated (native cold-start) tasks; 0
-     * keeps the per-call timeout of a JS-initiated download.
+     * keeps the per-call timeout of a JS-initiated download. slowSwitch is the
+     * policy under which the download may fail with DOWNLOAD_SLOW, null never.
      */
     private static DownloadTaskParams downloadParams(
-        int type, String url, String hash, DownloadFileListener listener, long deadlineNanos
+        int type, String url, String hash, DownloadFileListener listener, long deadlineNanos,
+        @Nullable String slowSwitch
     ) {
         DownloadTaskParams params = new DownloadTaskParams();
         params.type = type;
@@ -340,6 +342,7 @@ public class UpdateContext {
         params.hash = hash;
         params.listener = listener;
         params.deadlineNanos = deadlineNanos;
+        params.slowSwitch = slowSwitch;
         return params;
     }
 
@@ -352,13 +355,15 @@ public class UpdateContext {
 
     @Nullable
     DownloadTaskParams downloadFullUpdate(
-        String url, String hash, DownloadFileListener listener, long deadlineNanos
+        String url, String hash, DownloadFileListener listener, long deadlineNanos,
+        @Nullable String slowSwitch
     ) {
         if (rejectUnsafeComponent(hash, listener)) {
             return null;
         }
         DownloadTaskParams params = downloadParams(
-            DownloadTaskParams.TASK_TYPE_PATCH_FULL, url, hash, listener, deadlineNanos);
+            DownloadTaskParams.TASK_TYPE_PATCH_FULL, url, hash, listener, deadlineNanos,
+            slowSwitch);
         params.targetFile = new File(rootDir, hash + ".ppk");
         params.unzipDirectory = new File(rootDir, hash);
         enqueue(params);
@@ -371,20 +376,22 @@ public class UpdateContext {
             return;
         }
         DownloadTaskParams params = downloadParams(
-            DownloadTaskParams.TASK_TYPE_PLAIN_DOWNLOAD, url, hash, listener, 0);
+            DownloadTaskParams.TASK_TYPE_PLAIN_DOWNLOAD, url, hash, listener, 0, null);
         params.targetFile = new File(rootDir, fileName);
         enqueue(params);
     }
 
     @Nullable
     DownloadTaskParams downloadPatchFromApk(
-        String url, String hash, DownloadFileListener listener, long deadlineNanos
+        String url, String hash, DownloadFileListener listener, long deadlineNanos,
+        @Nullable String slowSwitch
     ) {
         if (rejectUnsafeComponent(hash, listener)) {
             return null;
         }
         DownloadTaskParams params = downloadParams(
-            DownloadTaskParams.TASK_TYPE_PATCH_FROM_APK, url, hash, listener, deadlineNanos);
+            DownloadTaskParams.TASK_TYPE_PATCH_FROM_APK, url, hash, listener, deadlineNanos,
+            slowSwitch);
         params.targetFile = new File(rootDir, hash + Texts.PACKAGE_DELTA_SUFFIX);
         params.unzipDirectory = new File(rootDir, hash);
         enqueue(params);
@@ -397,13 +404,15 @@ public class UpdateContext {
         String hash,
         String originHash,
         DownloadFileListener listener,
-        long deadlineNanos
+        long deadlineNanos,
+        @Nullable String slowSwitch
     ) {
         if (rejectUnsafeComponent(hash, listener) || rejectUnsafeComponent(originHash, listener)) {
             return null;
         }
         DownloadTaskParams params = downloadParams(
-            DownloadTaskParams.TASK_TYPE_PATCH_FROM_PPK, url, hash, listener, deadlineNanos);
+            DownloadTaskParams.TASK_TYPE_PATCH_FROM_PPK, url, hash, listener, deadlineNanos,
+            slowSwitch);
         params.originHash = originHash;
         params.targetFile = new File(rootDir, originHash + "-" + hash + Texts.PPK_DELTA_SUFFIX);
         params.unzipDirectory = new File(rootDir, hash);

@@ -18,6 +18,7 @@ import {
   nativeTexts,
   roundStatuses,
   servicePresets,
+  slowSwitch,
   stateOperations,
   legacyLayouts,
   type Platform,
@@ -342,6 +343,20 @@ region('cpp/update_flow_core/native_round.h', 'query-budget', [
 ]);
 region('src/endpoint.ts', 'query-budget', [
   `export const MAX_ENDPOINT_REQUESTS = ${maxQueryRequests};`,
+]);
+
+// Slow-mirror switching.
+region('cpp/patch_core/slow_transfer.h', 'slow-switch', [
+  `constexpr int kSupportedVersion = ${slowSwitch.version};`,
+  ...Object.entries(slowSwitch.defaults).map(
+    ([name, value]) => `constexpr double kDefault${name} = ${value};`
+  ),
+]);
+region(`${javaDir}/SlowTransfer.java`, 'slow-switch', [
+  `static final int SUPPORTED_VERSION = ${slowSwitch.version};`,
+]);
+region(`${ets}/SlowTransfer.ts`, 'slow-switch', [
+  `export const SUPPORTED_SLOW_SWITCH_VERSION = ${slowSwitch.version};`,
 ]);
 
 // State operations.

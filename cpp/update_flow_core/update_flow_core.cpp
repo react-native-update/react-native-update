@@ -138,6 +138,43 @@ bool IsMirrorRetryableCode(const std::string& code) {
   return code != pushy::error_codes::kDeltaFailed;
 }
 
+std::string SlowSwitchPolicy(const Value& info) {
+  const Value& policy = info.Get("slowSwitch");
+  if (!policy.IsObject()) {
+    return policy.IsBool() && !policy.AsBool() ? "" : "{}";
+  }
+  const Value& enabled = policy.Get("enabled");
+  return enabled.IsBool() && !enabled.AsBool() ? ""
+                                               : flowjson::Stringify(policy);
+}
+
+namespace {
+
+std::string HostOf(const std::string& url) {
+  const size_t scheme = url.find("://");
+  const size_t start = scheme == std::string::npos ? 0 : scheme + 3;
+  const size_t end = url.find('/', start);
+  const std::string authority = url.substr(
+      start, end == std::string::npos ? std::string::npos : end - start);
+  // npos + 1 is 0: no credentials to drop.
+  return authority.substr(authority.rfind('@') + 1);
+}
+
+}  // namespace
+
+Value DemoteSlowMirror(const Value& urls, const std::string& slowUrl) {
+  const std::string slowHost = HostOf(slowUrl);
+  Value ordered = Value::Array();
+  for (const bool slow : {false, true}) {
+    for (const Value& url : urls.elements()) {
+      if ((HostOf(url.AsString()) == slowHost) == slow) {
+        ordered.Push(url);
+      }
+    }
+  }
+  return ordered;
+}
+
 namespace {
 
 // ^[a-z][a-z0-9+.-]*:\/\/ (case-insensitive)
@@ -296,6 +333,10 @@ Value ResolveResult(const Value& rootInfo, const Value& identity) {
       }
       if (rootResult.Get("paths").Truthy()) {
         info.Set("paths", rootResult.Get("paths"));
+      }
+      // false (off) must not turn into absent (on).
+      if (!rootResult.Get("slowSwitch").IsUndefined()) {
+        info.Set("slowSwitch", rootResult.Get("slowSwitch"));
       }
       return info;
     }

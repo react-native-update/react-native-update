@@ -3,6 +3,7 @@
 #include <cmath>
 #include <utility>
 
+#include "../patch_core/error_codes.h"
 #include "../patch_core/native_texts.h"
 #include "native_config.h"
 #include "native_round.h"
@@ -279,6 +280,17 @@ class Step {
         download.Set("originHash", state_.Get("env").Get("currentVersion"));
       }
       download.Set("deadline", Value::Number(deadline));
+      // Giving up on a slow mirror needs another one to turn to and happens
+      // once per round. Never during a crash hold: each launch has seconds
+      // and starts over at the first mirror, so only a partial that keeps
+      // growing (it is bound to its URL) ever completes.
+      const std::string policy =
+          state_.Get("decision").Get("slowSwitch").AsString();
+      if (!policy.empty() && OtherFollows(urls, url) &&
+          !cursor.Get("slowSwitched").Truthy() &&
+          !state_.Get("crashHold").Truthy()) {
+        download.Set("slowSwitch", Value::String(policy));
+      }
       Emit(std::move(download));
       cursor.Set("attempt", Value::Number(static_cast<double>(attempt)));
       cursor.Set("url", Value::Number(static_cast<double>(url)));
@@ -290,6 +302,55 @@ class Step {
     // The native attempt is over, so JS may reuse the response and retry
     // through its own strategy chain.
     CommitCache("failed", "download_failed");
+  }
+
+  // Whether a mirror other than urls[at] comes after it: a repeated one is no
+  // alternative to itself.
+  static bool OtherFollows(const Value& urls, size_t at) {
+    for (size_t i = at + 1; i < urls.Size(); i++) {
+      if (urls.At(i).AsString() != urls.At(at).AsString()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The mirror given up as too slow goes last from here on: again after the
+  // rest of this strategy's list, and at the end of the later strategies'.
+  void DemoteMirror(size_t attempt, size_t url) {
+    Value decision = state_.Get("decision");
+    const Value& attempts = decision.Get("attempts");
+    const Value slowUrl = attempts.At(attempt).Get("urls").At(url);
+    Value demoted = Value::Array();
+    for (size_t i = 0; i < attempts.Size(); i++) {
+      Value planned = attempts.At(i);
+      if (i == attempt) {
+        // The cursor stays: what was already tried keeps its place.
+        const Value& urls = planned.Get("urls");
+        Value reordered = Value::Array();
+        for (size_t j = 0; j <= url; j++) {
+          reordered.Push(urls.At(j));
+        }
+        size_t repeats = 1;
+        for (size_t j = url + 1; j < urls.Size(); j++) {
+          if (urls.At(j).AsString() == slowUrl.AsString()) {
+            repeats++;
+          } else {
+            reordered.Push(urls.At(j));
+          }
+        }
+        for (; repeats > 0; repeats--) {
+          reordered.Push(slowUrl);
+        }
+        planned.Set("urls", std::move(reordered));
+      } else if (i > attempt) {
+        planned.Set("urls", DemoteSlowMirror(planned.Get("urls"),
+                                             slowUrl.AsString()));
+      }
+      demoted.Push(std::move(planned));
+    }
+    decision.Set("attempts", std::move(demoted));
+    state_.Set("decision", std::move(decision));
   }
 
   void OnDownload() {
@@ -318,7 +379,13 @@ class Step {
       cursor.Set("attempt", Value::Number(static_cast<double>(attempt + 1)));
       cursor.Set("url", Value::Number(0));
     } else {
-      cursor.Set("url", Value::Number(Number(cursor.Get("url")) + 1));
+      const size_t url = Index(cursor.Get("url"));
+      if (event_.Get("code").AsString() == pushy::error_codes::kDownloadSlow &&
+          !cursor.Get("slowSwitched").Truthy()) {
+        cursor.Set("slowSwitched", Value::Bool(true));
+        DemoteMirror(attempt, url);
+      }
+      cursor.Set("url", Value::Number(static_cast<double>(url + 1)));
     }
     state_.Set("cursor", std::move(cursor));
     NextAttempt();

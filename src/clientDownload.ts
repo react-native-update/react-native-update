@@ -4,18 +4,23 @@ import type { Reporter } from './clientReporter';
 import type { ProcessState } from './clientState';
 import {
   currentVersion,
+  nativeMethod,
   PushyModule,
   pushyNativeEventEmitter,
   rolledBackVersion,
   setLocalHashInfo,
+  supportedSlowSwitchVersion,
 } from './core';
 import { readErrorCode, UpdateError } from './error';
+import { parseTransferLegs } from './telemetry';
 import type { CheckResult, ProgressData } from './type';
 import {
   decideDownload,
+  demoteSlowMirror,
   type DownloadPlan,
   type DownloadStrategyType,
   isMirrorRetryableCode,
+  slowSwitchPolicy,
 } from './updateFlowCore';
 import { computeProgress, log, testUrls, warn } from './utils';
 
@@ -102,14 +107,19 @@ export class Downloader {
 
   /**
    * Orders candidate mirrors for one artifact: the HEAD probe's winner first
-   * (its post-redirect URL), then the remaining mirrors in configured order.
-   * Empty when there is nothing to try.
+   * (its post-redirect URL, recorded in `redirects`), then the rest in
+   * configured order. Empty when there is nothing to try.
    */
-  private rankDownloadUrls = async (urls?: string[]): Promise<string[]> => {
+  private rankDownloadUrls = async (
+    urls: string[] | undefined,
+    redirects: Map<string, string>
+  ): Promise<string[]> => {
     if (!urls?.length) {
       return [];
     }
-    const winner = await testUrls(urls);
+    const winner = await testUrls(urls, undefined, (finalUrl, url) =>
+      redirects.set(finalUrl, url)
+    );
     const ordered: string[] = [];
     const push = (url?: string | null) => {
       if (url && !ordered.includes(url)) {
@@ -121,6 +131,29 @@ export class Downloader {
       push(url);
     }
     return ordered;
+  };
+
+  /** Sends what the native side measured for this update, if asked to. */
+  private reportDownloadSpeed = async (
+    updateInfo: CheckResult,
+    redirects: ReadonlyMap<string, string>
+  ) => {
+    const { hash, slowSwitch } = updateInfo;
+    const getStats =
+      hash && slowSwitch?.report === true && supportedSlowSwitchVersion >= 1
+        ? nativeMethod('getDownloadStats')
+        : undefined;
+    if (!hash || !getStats) {
+      return;
+    }
+    try {
+      this.reporter.reportDownloadSpeed(
+        hash,
+        parseTransferLegs(await getStats(hash), redirects)
+      );
+    } catch (e: any) {
+      log('getDownloadStats failed:', e?.message || e);
+    }
   };
 
   private performDownload = async (
@@ -206,26 +239,43 @@ export class Downloader {
     // native download, fall through to the next attempt on failure.
     const runners: Record<
       DownloadStrategyType,
-      (url: string) => Promise<void>
+      (url: string, options: { slowSwitch?: string }) => Promise<void>
     > = {
-      diff: (url) =>
+      diff: (url, options) =>
         PushyModule.downloadPatchFromPpk({
           updateUrl: url,
           hash,
           originHash: currentVersion,
+          ...options,
         }),
-      pdiff: (url) =>
+      pdiff: (url, options) =>
         PushyModule.downloadPatchFromPackage({
           updateUrl: url,
           hash,
+          ...options,
         }),
-      full: (url) =>
+      full: (url, options) =>
         PushyModule.downloadFullUpdate({
           updateUrl: url,
           hash,
+          ...options,
         }),
     };
-    // Mirror ranking per strategy, kept across retry attempts: the HEAD probe
+    // Giving up on a slow mirror, by the native round's rule
+    // (cpp/update_flow_core/round_engine.cpp): only while another mirror
+    // follows, and once per update, retries and strategies included. '' when
+    // the native side cannot do it or the server turned it off. Probing and
+    // order do not depend on it: a launch that must not switch any more has to
+    // do exactly what it did before there was switching.
+    const slowSwitch =
+      supportedSlowSwitchVersion >= 1 ? slowSwitchPolicy(updateInfo) : '';
+    // The configured URL of the mirror that was given up.
+    let slowMirror = '';
+    // Probed post-redirect URL -> configured mirror URL. The probed URL and
+    // the configured one it came from are the same mirror.
+    const redirects = new Map<string, string>();
+    const mirrorOf = (url: string) => redirects.get(url) ?? url;
+    // Mirror ranking per strategy, kept across retry attempts: a HEAD probe
     // runs once per strategy per download instead of once per attempt. A
     // winner that failed its download is demoted to the back for the next
     // attempt (every mirror is tried on every attempt anyway).
@@ -266,20 +316,28 @@ export class Downloader {
           if (exhaustedStrategies.has(type)) {
             continue;
           }
-          // The HEAD probe only ranks mirrors; it is not proof that a mirror can
+          // The ranking only orders mirrors; it is not proof that a mirror can
           // serve the whole artifact (CDNs answer HEAD and GET differently, and
           // a transfer can die mid-stream). Every mirror of the same artifact
           // gets a real download attempt before the strategy is abandoned —
           // the native cold-start path already behaves this way.
           let orderedUrls = rankedUrls.get(type);
           if (!orderedUrls) {
-            orderedUrls = await this.rankDownloadUrls(urls);
+            orderedUrls = await this.rankDownloadUrls(urls, redirects);
             rankedUrls.set(type, orderedUrls);
           }
-          for (const url of orderedUrls) {
+          if (slowMirror) {
+            orderedUrls = demoteSlowMirror(orderedUrls, slowMirror, mirrorOf);
+          }
+          const queue = [...orderedUrls];
+          for (let i = 0; i < queue.length; i++) {
+            const url = queue[i];
+            const isOther = (next: string) => mirrorOf(next) !== mirrorOf(url);
+            const rest = queue.slice(i + 1);
+            const mayGiveUp = !!slowSwitch && !slowMirror && rest.some(isOther);
             log(`downloading ${type} from ${url}`);
             try {
-              await runners[type](url);
+              await runners[type](url, mayGiveUp ? { slowSwitch } : {});
               succeeded = type;
               break;
             } catch (e: unknown) {
@@ -289,6 +347,20 @@ export class Downloader {
               // `[CODE] ` message prefix. Either way it survives into the
               // i18n-wrapped error together with the original as cause.
               const { code, message } = readErrorCode(e);
+              if (code === 'DOWNLOAD_SLOW' && mayGiveUp) {
+                // Not a failure: nothing is reported for it, and the mirror
+                // stays the last resort should the others fail outright.
+                log(`${type} from ${url} is too slow, switching mirrors`);
+                slowMirror = mirrorOf(url);
+                queue.splice(
+                  i + 1,
+                  rest.length,
+                  ...rest.filter(isOther),
+                  url,
+                  ...rest.filter((next) => !isOther(next))
+                );
+                continue;
+              }
               if (url === orderedUrls[0] && orderedUrls.length > 1) {
                 rankedUrls.set(type, [...orderedUrls.slice(1), url]);
               }
@@ -326,6 +398,7 @@ export class Downloader {
       progressSubscription.remove();
       delete this.state.shared.progressCallbacks[hash];
     }
+    this.reportDownloadSpeed(updateInfo, redirects);
     // Only a patch-stage failure exhausts a strategy (isMirrorRetryableCode),
     // and an exhausted strategy is never retried: these are exactly the patch
     // failures, each once.

@@ -153,7 +153,8 @@ static NSString *PushyHttpRequest(NSString *url, NSString *method, NSString *bod
     io.push_back("download " + std::to_string((long)type) + " " +
                  Text(options[PushyOptionUrlKey()]) + " " + Text(options[@"hash"]) + " " +
                  Text(options[@"originHash"]) + " " +
-                 Num([options[@"deadlineUptime"] doubleValue]));
+                 Num([options[@"deadlineUptime"] doubleValue]) + " " +
+                 Text(options[@"slowSwitch"]));
     const Value &event = Expected();
     if (event.Get("timedOut").Truthy()) {
         return;
@@ -249,7 +250,7 @@ Value flowcore::StepRound(const Value &, const Value &event) {
             expectedIo.push_back(
                 "download " + std::string(strategy == "diff" ? "3" : strategy == "pdiff" ? "2" : "1") +
                 " " + text("url") + " " + text("hash") + " " + text("originHash") + " " +
-                Num(command.Get("deadline").AsNumber() / 1000));
+                Num(command.Get("deadline").AsNumber() / 1000) + " " + text("slowSwitch"));
         } else if (type == "commit") {
             const std::string hash = text("hash");
             NSDictionary *info = nil;
