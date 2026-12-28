@@ -34,6 +34,7 @@ import {
 } from './InstallRecord';
 import {
   ERROR_DOWNLOAD_FAILED,
+  ERROR_DOWNLOAD_SLOW,
   ERROR_FILE_OPERATION_FAILED,
   ERROR_INVALID_OPTIONS,
   ERROR_DELTA_FAILED,
@@ -41,6 +42,7 @@ import {
   getErrorMessage,
   toPushyError,
 } from './ErrorCodes';
+import { TransferMonitor, recordTransfer } from './SlowTransfer';
 import { BUNDLE_DELTA_ENTRY } from './Texts';
 
 // 连接超时,与 Android DownloadTask 的 connectTimeout(15s)一致。
@@ -542,6 +544,23 @@ export class DownloadTask {
     };
 
     let freeSpaceReservedUntil = 0;
+    // 太慢时让整次传输失败;finally 里销毁请求,partial 与 sidecar 照旧保留。
+    let slowReject: ((error: Error) => void) | null = null;
+    const slowPromise = new Promise<never>((_, reject) => {
+      slowReject = reject;
+    });
+    // 可能在没有订阅者时 reject(响应头已到、还在做鉴权 IO):标记为已处理,
+    // 后面的 race 仍会抛出它。
+    slowPromise.catch(() => {});
+    const monitor = new TransferMonitor(params.slowSwitch, () => {
+      if (slowReject) {
+        slowReject(
+          createPushyError(ERROR_DOWNLOAD_SLOW, `Mirror too slow: ${params.url}`),
+        );
+      }
+    });
+    let transferred = false;
+
     const enqueueWrite = (data: ArrayBuffer) => {
       received += data.byteLength;
       if (!writeError && baseOffset + received > MAX_ARCHIVE_BYTES) {
@@ -679,6 +698,7 @@ export class DownloadTask {
 
       httpRequest.on('dataReceive', (data: ArrayBuffer) => {
         refreshWatchdog();
+        monitor.addReceived(data.byteLength);
         if (writeError || discardBody) {
           return;
         }
@@ -734,6 +754,7 @@ export class DownloadTask {
           header: requestHeader,
         }),
         deadlinePromise,
+        slowPromise,
       ]);
 
       if (resumeOffset > 0 && responseCode === 206) {
@@ -790,6 +811,7 @@ export class DownloadTask {
       }
       baseOffset = decision.base ?? 0;
       totalAll = decision.total ?? 0;
+      monitor.setTotal(totalAll > 0 ? totalAll - baseOffset : -1);
       if (decision.append) {
         writer = await fileIo.open(
           params.targetFile,
@@ -842,7 +864,13 @@ export class DownloadTask {
       // 时 reject（unhandled rejection），且 promise 一经 reject 无法复活——
       // 即使随后数据正常流入，race 也必然以 "Download stalled" 失败。
       refreshWatchdog();
-      await Promise.race([dataEndPromise, inactivityPromise, deadlinePromise]);
+      await Promise.race([
+        dataEndPromise,
+        inactivityPromise,
+        deadlinePromise,
+        slowPromise,
+      ]);
+      monitor.stop();
       // dataEnd 之后响应头必然已到齐,此时才能可靠判定编码。
       const finalEncoded =
         !!contentEncodingHeader &&
@@ -868,11 +896,13 @@ export class DownloadTask {
         // 编码传输不可续传:盘上是解码后的字节,编码域的长度与偏移都失效。
         await this.deleteResumeSidecar(params.targetFile);
       }
+      transferred = true;
       return 'done';
     } catch (error) {
       logger.error(TAG, `Download failed: ${getErrorMessage(error)}`);
       throw toPushyError(error, ERROR_DOWNLOAD_FAILED);
     } finally {
+      recordTransfer(params.hash, monitor.finish(params.url, transferred));
       clearWatchdog();
       if (deadlineTimer !== null) {
         clearTimeout(deadlineTimer);
@@ -882,6 +912,10 @@ export class DownloadTask {
       if (release) {
         release();
       }
+      // 换线会立刻重开同一个归档:先停收数据、等在途写入落定再关文件,
+      // 旧响应的字节不能写进新的归档。
+      discardBody = true;
+      await writeQueue;
       try {
         await closeWriter();
       } catch (closeError) {

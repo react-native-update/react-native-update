@@ -168,6 +168,276 @@
       "expected": true
     },
     {
+      "fn": "isMirrorRetryableCode",
+      "args": [
+        "DOWNLOAD_SLOW"
+      ],
+      "expected": true
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true
+        }
+      ],
+      "expected": "{}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": null
+        }
+      ],
+      "expected": "{}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": false
+        }
+      ],
+      "expected": ""
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": true
+        }
+      ],
+      "expected": "{}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": 0
+        }
+      ],
+      "expected": "{}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": "off"
+        }
+      ],
+      "expected": "{}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": []
+        }
+      ],
+      "expected": "{}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": {}
+        }
+      ],
+      "expected": "{}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": {
+            "enabled": false,
+            "firstByteMs": 4000
+          }
+        }
+      ],
+      "expected": ""
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": {
+            "enabled": true,
+            "firstByteMs": 4000,
+            "minKbps": 500,
+            "report": true
+          }
+        }
+      ],
+      "expected": "{\"enabled\":true,\"firstByteMs\":4000,\"minKbps\":500,\"report\":true}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": {
+            "enabled": null
+          }
+        }
+      ],
+      "expected": "{\"enabled\":null}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": {
+            "enabled": 0
+          }
+        }
+      ],
+      "expected": "{\"enabled\":0}"
+    },
+    {
+      "fn": "slowSwitchPolicy",
+      "args": [
+        {
+          "update": true,
+          "slowSwitch": {
+            "firstByteMs": "x",
+            "later": {
+              "nested": [
+                1,
+                null
+              ]
+            }
+          }
+        }
+      ],
+      "expected": "{\"firstByteMs\":\"x\",\"later\":{\"nested\":[1,null]}}"
+    },
+    {
+      "fn": "demoteSlowMirror",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        "https://a.x/1"
+      ],
+      "expected": [
+        "https://b.x/1",
+        "https://c.x/1",
+        "https://a.x/1"
+      ]
+    },
+    {
+      "fn": "demoteSlowMirror",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        "https://b.x/other"
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://c.x/1",
+        "https://b.x/1"
+      ]
+    },
+    {
+      "fn": "demoteSlowMirror",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        "https://c.x"
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "demoteSlowMirror",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        "https://d.x/1"
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "demoteSlowMirror",
+      "args": [
+        [
+          "https://a.x/p/1",
+          "https://a.x/q/1"
+        ],
+        "https://a.x/q/1"
+      ],
+      "expected": [
+        "https://a.x/p/1",
+        "https://a.x/q/1"
+      ]
+    },
+    {
+      "fn": "demoteSlowMirror",
+      "args": [
+        [
+          "https://a.x:8/1",
+          "a.x/1"
+        ],
+        "https://a.x/1"
+      ],
+      "expected": [
+        "https://a.x:8/1",
+        "a.x/1"
+      ]
+    },
+    {
+      "fn": "demoteSlowMirror",
+      "args": [
+        [
+          "https://u:p@a.x/1",
+          "https://b.x/1"
+        ],
+        "https://a.x/1"
+      ],
+      "expected": [
+        "https://b.x/1",
+        "https://u:p@a.x/1"
+      ]
+    },
+    {
+      "fn": "demoteSlowMirror",
+      "args": [
+        [],
+        "https://a.x/1"
+      ],
+      "expected": []
+    },
+    {
       "fn": "isInRollout",
       "args": [
         63,
@@ -1131,6 +1401,114 @@
         "paths": [
           "cdn.example.com"
         ]
+      }
+    },
+    {
+      "fn": "resolveCheckResult",
+      "args": [
+        {
+          "update": true,
+          "hash": "root-hash",
+          "name": "root",
+          "description": "rd",
+          "metaInfo": "rm",
+          "diff": "a.hdiff",
+          "pdiff": "b.phdiff",
+          "full": "c.ppk",
+          "paths": [
+            "cdn.example.com"
+          ],
+          "slowSwitch": {
+            "enabled": false
+          },
+          "expVersion": {
+            "name": "gray",
+            "hash": "gray-hash",
+            "description": "d",
+            "metaInfo": "m",
+            "config": {
+              "rollout": {
+                "2.3.4": 63
+              }
+            }
+          }
+        },
+        {
+          "packageVersion": "2.3.4",
+          "currentVersion": "current-hash",
+          "uuid": "test1"
+        }
+      ],
+      "expected": {
+        "update": true,
+        "name": "gray",
+        "hash": "gray-hash",
+        "description": "d",
+        "metaInfo": "m",
+        "config": {
+          "rollout": {
+            "2.3.4": 63
+          }
+        },
+        "paths": [
+          "cdn.example.com"
+        ],
+        "slowSwitch": {
+          "enabled": false
+        }
+      }
+    },
+    {
+      "fn": "resolveCheckResult",
+      "args": [
+        {
+          "update": true,
+          "hash": "root-hash",
+          "name": "root",
+          "description": "rd",
+          "metaInfo": "rm",
+          "diff": "a.hdiff",
+          "pdiff": "b.phdiff",
+          "full": "c.ppk",
+          "paths": [
+            "cdn.example.com"
+          ],
+          "slowSwitch": {
+            "minKbps": 500
+          },
+          "expVersion": {
+            "name": "gray",
+            "hash": "gray-hash",
+            "description": "d",
+            "metaInfo": "m",
+            "config": {
+              "rollout": {
+                "2.3.4": 62
+              }
+            }
+          }
+        },
+        {
+          "packageVersion": "2.3.4",
+          "currentVersion": "current-hash",
+          "uuid": "test1"
+        }
+      ],
+      "expected": {
+        "update": true,
+        "hash": "root-hash",
+        "name": "root",
+        "description": "rd",
+        "metaInfo": "rm",
+        "diff": "a.hdiff",
+        "pdiff": "b.phdiff",
+        "full": "c.ppk",
+        "paths": [
+          "cdn.example.com"
+        ],
+        "slowSwitch": {
+          "minKbps": 500
+        }
       }
     },
     {

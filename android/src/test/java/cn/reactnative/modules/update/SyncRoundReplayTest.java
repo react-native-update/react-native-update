@@ -170,6 +170,8 @@ public class SyncRoundReplayTest {
             error = new PatchFailedException("hpatch failed", null);
         } else if ("FILE_OPERATION_FAILED".equals(code)) {
             error = new FileOperationException("disk full");
+        } else if ("DOWNLOAD_SLOW".equals(code)) {
+            error = new SlowDownloadException("https://a/x", null);
         } else {
             error = new IOException("connection reset");
         }
@@ -214,7 +216,8 @@ public class SyncRoundReplayTest {
                         expectedIo.add("download " + command.optString("strategy") + " "
                             + command.optString("url") + " " + command.optString("hash") + " "
                             + command.optString("originHash", null) + " "
-                            + SyncCoordinator.engineNanos(command.optDouble("deadline")));
+                            + SyncCoordinator.engineNanos(command.optDouble("deadline")) + " "
+                            + command.optString("slowSwitch", null));
                         break;
                     case "commit": {
                         String hash = command.optString("hash");
@@ -315,9 +318,10 @@ public class SyncRoundReplayTest {
         @Override
         public DownloadTaskParams start(
             String strategy, String url, String hash, String originHash,
-            UpdateContext.DownloadFileListener listener, long deadlineNanos) {
+            UpdateContext.DownloadFileListener listener, long deadlineNanos,
+            String slowSwitch) {
             io.add("download " + strategy + " " + url + " " + hash + " " + originHash + " "
-                + deadlineNanos);
+                + deadlineNanos + " " + slowSwitch);
             JSONObject event = expected();
             if (event.optBoolean("timedOut")) {
                 // Never settles; the clock already reads the deadline.

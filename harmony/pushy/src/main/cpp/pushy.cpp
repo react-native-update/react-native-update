@@ -22,6 +22,7 @@
 #include "hbc_transform_wire.h"
 #include "patch_core.h"
 #include "resume_plan.h"
+#include "slow_transfer.h"
 #include "state_core.h"
 #include "state_ops.h"
 #include "stored_items.h"
@@ -1497,6 +1498,24 @@ static napi_value ResumeSidecar(napi_env env, napi_callback_info info) {
                                                    static_cast<long long>(total)));
 }
 
+// slowTransferStep(policy, state, nowMs, received, remaining) -> the next
+// state (patch_core/slow_transfer.h).
+static napi_value SlowTransferStep(napi_env env, napi_callback_info info) {
+  napi_value args[5] = {};
+  std::string text[5];
+  double now_ms = 0;
+  double received = 0;
+  double remaining = 0;
+  if (!GetFlowArgs(env, info, "slowTransferStep", 5, 0b00011, args, text) ||
+      !GetFlowNumber(env, args[2], "slowTransferStep", &now_ms) ||
+      !GetFlowNumber(env, args[3], "slowTransferStep", &received) ||
+      !GetFlowNumber(env, args[4], "slowTransferStep", &remaining)) {
+    return nullptr;
+  }
+  return NewString(env, pushy::slow::StepJson(text[0], text[1], now_ms, received,
+                                              remaining));
+}
+
 // migrateStoredItems(legacyLayout, legacy[], current[]) -> plan JSON
 // (cpp/patch_core/stored_items.h); the flat [key, value, ...] arrays are the
 // two stores' snapshots.
@@ -1545,6 +1564,7 @@ napi_value Init(napi_env env, napi_value exports) {
       !ExportFunction(env, exports, "resumePlanRequest", Guarded<ResumePlanRequest>) ||
       !ExportFunction(env, exports, "resumeClassifyResponse", Guarded<ResumeClassifyResponse>) ||
       !ExportFunction(env, exports, "resumeSidecar", Guarded<ResumeSidecar>) ||
+      !ExportFunction(env, exports, "slowTransferStep", Guarded<SlowTransferStep>) ||
       !ExportFunction(env, exports, "migrateStoredItems", Guarded<MigrateStoredItems>)) {
   // </generated:exports>
     return nullptr;

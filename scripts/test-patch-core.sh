@@ -73,6 +73,17 @@ c++ \
   -o "$BUILD_DIR/resume_plan_test"
 "$BUILD_DIR/resume_plan_test" "$ROOT_DIR/cpp/patch_core/tests/resume-plan-vectors.json"
 
+# When a slow mirror is given up, decided for every platform's downloader.
+c++ \
+  -std=c++17 \
+  $CORE_WARNINGS \
+  $SANITIZE_FLAGS \
+  "$ROOT_DIR/cpp/patch_core/tests/slow_transfer_test.cpp" \
+  "$ROOT_DIR/cpp/patch_core/slow_transfer.cpp" \
+  "$ROOT_DIR/cpp/update_flow_core/flow_json.cpp" \
+  -o "$BUILD_DIR/slow_transfer_test"
+"$BUILD_DIR/slow_transfer_test" "$ROOT_DIR/cpp/patch_core/tests/slow-transfer-vectors.json"
+
 # The persisted-layout migration every platform's store delegates to.
 c++ \
   -std=c++17 \

@@ -69,6 +69,7 @@ interface RoundCommand {
   strategy?: string;
   originHash?: string;
   deadline?: number;
+  slowSwitch?: string;
   hashInfo?: string;
   activate?: boolean;
   cache?: string;
@@ -362,6 +363,7 @@ async function download(
   const url = command.url ?? '';
   const hash = command.hash ?? '';
   const deadline = command.deadline ?? 0;
+  const slowSwitch = command.slowSwitch ?? '';
   let timedOut = false;
   let timer = 0;
   const expired = new Promise<void>((resolve) => {
@@ -375,12 +377,18 @@ async function download(
   // can no longer hold the round.
   const start = (): Promise<void> => {
     if (strategy === 'diff') {
-      return context.downloadPatchFromPpk(url, hash, command.originHash ?? '', deadline);
+      return context.downloadPatchFromPpk(
+        url,
+        hash,
+        command.originHash ?? '',
+        deadline,
+        slowSwitch,
+      );
     }
     if (strategy === 'pdiff') {
-      return context.downloadPatchFromPackage(url, hash, deadline);
+      return context.downloadPatchFromPackage(url, hash, deadline, slowSwitch);
     }
-    return context.downloadFullUpdate(url, hash, deadline);
+    return context.downloadFullUpdate(url, hash, deadline, slowSwitch);
   };
   try {
     await Promise.race([start(), expired]);

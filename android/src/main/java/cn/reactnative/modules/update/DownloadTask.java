@@ -242,6 +242,8 @@ class DownloadTask implements Runnable {
         // Registered so an orchestrated phase timeout can cancel it
         // (CODE_AUDIT 2.12); cleared once the transfer is over.
         params.attachCall(call);
+        TransferMonitor monitor = TransferMonitor.start(params.slowSwitch, call::cancel);
+        boolean transferred = false;
         try (Response response = call.execute()) {
             HttpClients.rejectProtocolDowngrade(url, response);
             ResponseBody body = response.body();
@@ -283,6 +285,7 @@ class DownloadTask implements Runnable {
             if (totalAll > ArchiveLimits.MAX_ARCHIVE_BYTES) {
                 throw new IOException("archive too large: " + totalAll + " bytes");
             }
+            monitor.setTotal(totalAll > 0 ? totalAll - baseOffset : -1);
             ArchiveLimits.ensureFreeSpace(
                 writePath, totalAll > 0 ? totalAll - baseOffset : 0);
             if (!append) {
@@ -330,6 +333,7 @@ class DownloadTask implements Runnable {
                     long[] probe = totalAll > 0 ? null : ArchiveLimits.planFreeSpaceProbe(
                         totalAll, received, bytesRead, freeSpaceReservedUntil);
                     received += bytesRead;
+                    monitor.setReceived(received);
                     if (probe != null) {
                         freeSpaceReservedUntil = probe[1];
                     }
@@ -390,8 +394,17 @@ class DownloadTask implements Runnable {
             if (baseOffset + received != lastPostedBytes) {
                 postProgress(baseOffset + received, totalAll);
             }
+            transferred = true;
+        } catch (IOException e) {
+            monitor.close();
+            // The partial and its sidecar stay, as for any transport failure.
+            throw monitor.isSlow() ? new SlowDownloadException(url, e) : e;
         } finally {
+            monitor.close();
             params.attachCall(null);
+            if (params.type != DownloadTaskParams.TASK_TYPE_PLAIN_DOWNLOAD) {
+                DownloadStats.record(hash, monitor, url, transferred);
+            }
         }
         return true;
     }

@@ -5,6 +5,7 @@ import {
 import common from '@ohos.app.ability.common';
 import { bundleManager } from '@kit.AbilityKit';
 import logger from './Logger';
+import { SUPPORTED_SLOW_SWITCH_VERSION, takeTransfers } from './SlowTransfer';
 import NativePatchCore from './NativePatchCore';
 import { UpdateContext } from './UpdateContext';
 import { EventHub } from './EventHub';
@@ -194,6 +195,7 @@ export class PushyTurboModule extends UITurboModule {
       rolledBackVersion,
       uuid,
       supportedDiffVersion: NativePatchCore.getSupportedDiffVersion(),
+      supportedSlowSwitchVersion: SUPPORTED_SLOW_SWITCH_VERSION,
     };
     // The install uuid stays out of the logs; only whether it is set.
     const { uuid: _uuid, ...logResult } = result;
@@ -359,32 +361,50 @@ export class PushyTurboModule extends UITurboModule {
     updateUrl: string;
     hash: string;
     originHash: string;
+    slowSwitch?: string;
   }): Promise<void> {
     logger.debug(TAG, ',call fetch ppk delta');
     return this.context.downloadPatchFromPpk(
       options.updateUrl,
       options.hash,
       options.originHash,
+      0,
+      options.slowSwitch ?? '',
     );
   }
 
   async downloadPatchFromPackage(options: {
     updateUrl: string;
     hash: string;
+    slowSwitch?: string;
   }): Promise<void> {
     logger.debug(TAG, ',call fetch package delta');
     return this.context.downloadPatchFromPackage(
       options.updateUrl,
       options.hash,
+      0,
+      options.slowSwitch ?? '',
     );
   }
 
   async downloadFullUpdate(options: {
     updateUrl: string;
     hash: string;
+    slowSwitch?: string;
   }): Promise<void> {
     logger.debug(TAG, ',call fetch full package');
-    return this.context.downloadFullUpdate(options.updateUrl, options.hash);
+    return this.context.downloadFullUpdate(
+      options.updateUrl,
+      options.hash,
+      0,
+      options.slowSwitch ?? '',
+    );
+  }
+
+  // 本进程对某个版本的传输记录,读取即移除(SlowTransfer.ts);永不 reject。
+  async getDownloadStats(hash: string): Promise<string> {
+    logger.debug(TAG, ',call getDownloadStats');
+    return takeTransfers(hash);
   }
 
   async downloadAndInstallApk(_options: {

@@ -49,6 +49,11 @@ static std::atomic<bool> pushyRoundCompleted{false};
 // so there is no second decision maker: the round force-activates whatever
 // it downloads (§11.3).
 static std::atomic<bool> pushyCrashHoldActive{false};
+
+PUSHY_HIDDEN BOOL PushyIsCrashHeld(void) {
+    return pushyCrashHoldActive.load();
+}
+
 static std::atomic<bool> pushyHoldAttempted{false};
 // Set when this process's round is the tvOS purged-version restore.
 static std::atomic<bool> pushyPurgeRestoreActive{false};
@@ -789,6 +794,9 @@ static BOOL PushyLoadRunnableConfig(NSString **json, NSDictionary **rejection) {
     } mutableCopy];
     if (command.Get("originHash").IsString()) {
         options[@"originHash"] = PushyFromStdString(command.Get("originHash").AsString());
+    }
+    if (command.Get("slowSwitch").IsString()) {
+        options[@"slowSwitch"] = PushyFromStdString(command.Get("slowSwitch").AsString());
     }
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __block NSError *resultError = nil;

@@ -203,6 +203,11 @@ final class SyncCoordinator {
         });
     }
 
+    /** Whether a crash is being held: JS is dead, the process has seconds. */
+    static boolean isCrashHeld() {
+        return crashHoldActive;
+    }
+
     static boolean isRoundInFlight() {
         return roundStarted.get() && !roundCompleted;
     }
@@ -452,14 +457,15 @@ final class SyncCoordinator {
         @Override
         public DownloadTaskParams start(
             String strategy, String url, String hash, String originHash,
-            UpdateContext.DownloadFileListener listener, long deadlineNanos) {
+            UpdateContext.DownloadFileListener listener, long deadlineNanos, String slowSwitch) {
             if ("diff".equals(strategy)) {
-                return context.downloadPatchFromPpk(url, hash, originHash, listener, deadlineNanos);
+                return context.downloadPatchFromPpk(
+                    url, hash, originHash, listener, deadlineNanos, slowSwitch);
             }
             if ("pdiff".equals(strategy)) {
-                return context.downloadPatchFromApk(url, hash, listener, deadlineNanos);
+                return context.downloadPatchFromApk(url, hash, listener, deadlineNanos, slowSwitch);
             }
-            return context.downloadFullUpdate(url, hash, listener, deadlineNanos);
+            return context.downloadFullUpdate(url, hash, listener, deadlineNanos, slowSwitch);
         }
     }
 
@@ -710,7 +716,8 @@ final class SyncCoordinator {
         @Nullable
         DownloadTaskParams start(
             String strategy, String url, String hash, @Nullable String originHash,
-            UpdateContext.DownloadFileListener listener, long deadlineNanos);
+            UpdateContext.DownloadFileListener listener, long deadlineNanos,
+            @Nullable String slowSwitch);
     }
 
     /**
@@ -745,7 +752,8 @@ final class SyncCoordinator {
         DownloadTaskParams task = starter.start(
             strategy, command.getString("url"), command.getString("hash"),
             command.has("originHash") ? command.getString("originHash") : null,
-            listener, deadlineNanos);
+            listener, deadlineNanos,
+            command.has("slowSwitch") ? command.getString("slowSwitch") : null);
         JSONObject event = new JSONObject().put("type", "download");
         boolean settled;
         try {

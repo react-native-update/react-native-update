@@ -31,7 +31,8 @@ public class SyncCoordinatorTest {
         @Override
         public DownloadTaskParams start(
             String strategy, String url, String hash, String originHash,
-            UpdateContext.DownloadFileListener listener, long deadlineNanos
+            UpdateContext.DownloadFileListener listener, long deadlineNanos,
+            String slowSwitch
         ) {
             started.add(strategy + " " + url + " " + hash + " " + originHash);
             if (!settles) {

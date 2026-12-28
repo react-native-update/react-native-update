@@ -300,6 +300,41 @@ static void PushyFinishDownload(NSString *hash, NSError *error) {
     }
 }
 
+// The latest transfers of this process as (hash, stats) pairs, kept in memory
+// until JS takes them for its speed report. Native code never sends them.
+static NSMutableArray<NSArray *> *PushyTransfers(void) {
+    static NSMutableArray<NSArray *> *transfers = [NSMutableArray array];
+    return transfers;
+}
+
+static void PushyRecordTransfer(NSString *hash, NSDictionary *transfer) {
+    // More than one update's worth: three strategies over a few mirrors.
+    static const NSUInteger kMaxTransfers = 16;
+    NSMutableArray<NSArray *> *transfers = PushyTransfers();
+    @synchronized (transfers) {
+        if (transfers.count >= kMaxTransfers) {
+            [transfers removeObjectAtIndex:0];
+        }
+        [transfers addObject:@[hash, transfer]];
+    }
+}
+
+PUSHY_HIDDEN NSString *PushyTakeTransfers(NSString *hash) {
+    NSMutableArray<NSDictionary *> *taken = [NSMutableArray array];
+    NSMutableArray<NSArray *> *transfers = PushyTransfers();
+    @synchronized (transfers) {
+        NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+        [transfers enumerateObjectsUsingBlock:^(NSArray *entry, NSUInteger index, BOOL *stop) {
+            if ([entry[0] isEqual:hash]) {
+                [taken addObject:entry[1]];
+                [indexes addIndex:index];
+            }
+        }];
+        [transfers removeObjectsAtIndexes:indexes];
+    }
+    return PushyJsonString(taken) ?: @"[]";
+}
+
 // Everything under rctpushy is re-downloadable, and Application Support is
 // backed up to iCloud by default — Apple requires such content to be
 // excluded from backups.
@@ -369,6 +404,24 @@ static BOOL PushyEnsureDirectoryExists(NSString *path) {
               progress:(void (^)(long long, long long))progress
               callback:(void (^)(NSError *error))callback
 {
+    // The policy under which this caller lets a slow mirror be given up. One
+    // that passed none (a JS bundle from before the option) may still join a
+    // transfer that ends in DOWNLOAD_SLOW, a code it does not know: to it
+    // that is a failed download like any other.
+    id slowSwitchOption = options[@"slowSwitch"];
+    NSString *slowSwitch =
+        [slowSwitchOption isKindOfClass:[NSString class]] ? slowSwitchOption : @"";
+    if (slowSwitch.length == 0) {
+        void (^settle)(NSError *) = callback;
+        callback = ^(NSError *error) {
+            if ([error.userInfo[RCTPushyErrorCodeKey]
+                    isEqual:@(pushy::error_codes::kDownloadSlow)]) {
+                error = PushyErrorWithCode(pushy::error_codes::kDownloadFailed,
+                                           error.localizedDescription);
+            }
+            settle(error);
+        };
+    }
     NSString *updateUrl = PushyOptionString(options, PushyOptionUrlKey());
     NSString *hash = PushyOptionString(options, @"hash");
 
@@ -462,8 +515,16 @@ static BOOL PushyEnsureDirectoryExists(NSString *path) {
         [RCTPushyDownloader download:updateUrl
                             savePath:zipFilePath
                      timeoutInterval:timeoutSeconds
+                          slowSwitch:slowSwitch
+                           mayGiveUp:^BOOL {
+            // While a crash is held the process has seconds left: this
+            // mirror's partial is worth more than a fresh start elsewhere.
+            return !PushyIsCrashHeld();
+        }
                      progressHandler:^(long long receivedBytes, long long totalBytes) {
             PushyReportDownloadProgress(hash, receivedBytes, totalBytes);
+        } transferHandler:^(NSDictionary *transfer) {
+            PushyRecordTransfer(hash, transfer);
         } completionHandler:^(NSString *path, NSError *error) {
             if (error != nil) {
                 completion(error);

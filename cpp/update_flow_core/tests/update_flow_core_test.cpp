@@ -36,6 +36,12 @@ Value Dispatch(const std::string& fn, const Value& args, bool* known) {
     return Value::Bool(
         flowcore::IsMirrorRetryableCode(args.At(0).AsString()));
   }
+  if (fn == "slowSwitchPolicy") {
+    return Value::String(flowcore::SlowSwitchPolicy(args.At(0)));
+  }
+  if (fn == "demoteSlowMirror") {
+    return flowcore::DemoteSlowMirror(args.At(0), args.At(1).AsString());
+  }
   if (fn == "joinUrls") {
     return flowcore::JoinUrls(args.At(0), args.At(1));
   }

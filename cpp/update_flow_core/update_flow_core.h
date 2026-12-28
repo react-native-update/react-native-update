@@ -36,6 +36,15 @@ bool IsInRollout(double rollout, const std::string& uuid);
 // orchestrators' retry loops cannot drift from the TS reference.
 bool IsMirrorRetryableCode(const std::string& code);
 
+// The policy text for a download that may be given up as too slow, "" when
+// the server turned slow-mirror switching off (slowSwitchPolicy).
+std::string SlowSwitchPolicy(const flowjson::Value& info);
+
+// The candidate URLs with those on slowUrl's host moved to the end
+// (demoteSlowMirror).
+flowjson::Value DemoteSlowMirror(const flowjson::Value& urls,
+                                 const std::string& slowUrl);
+
 // paths × fileName -> candidate URL array; Undefined when fileName is falsy
 // (mirrors joinUrls returning undefined without a file name).
 flowjson::Value JoinUrls(const flowjson::Value& paths,

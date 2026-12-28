@@ -26,6 +26,9 @@ namespace error_codes {
 constexpr const char* kInvalidOptions = "INVALID_OPTIONS";
 // Native download failed (network error, bad HTTP status, truncated body).
 constexpr const char* kDownloadFailed = "DOWNLOAD_FAILED";
+// The mirror was too slow and another one is left to try. Only a download
+// started with a slowSwitch policy is ever given up for this.
+constexpr const char* kDownloadSlow = "DOWNLOAD_SLOW";
 // Unzip or hdiff patch application failed.
 inline const char* const kDeltaFailed =
     text::RevealStatic("0a36c0f286b44e640b1339dd");

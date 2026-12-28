@@ -18,6 +18,13 @@ export interface Spec extends TurboModule {
      * installs, or older native modules.
      */
     currentBundleSha256?: string;
+    /**
+     * Version of the slowSwitch download option (scripts/contract.ts
+     * slowSwitch): >= 1 when the native downloaders can give up a slow
+     * mirror with DOWNLOAD_SLOW. Absent on older native modules, which know
+     * neither the option nor a way to cancel a download.
+     */
+    supportedSlowSwitchVersion?: number;
   };
   setLocalHashInfo(hash: string, info: string): Promise<void>;
   getLocalHashInfo(hash: string): Promise<string>;
@@ -59,15 +66,29 @@ export interface Spec extends TurboModule {
     updateUrl: string;
     hash: string;
     originHash: string;
+    /**
+     * The policy (JSON text) under which this download may be given up as
+     * too slow and reject with DOWNLOAD_SLOW. Absent: never. Only passed
+     * when supportedSlowSwitchVersion says the native side knows it.
+     */
+    slowSwitch?: string;
   }): Promise<void>;
   downloadPatchFromPackage(options: {
     updateUrl: string;
     hash: string;
+    slowSwitch?: string;
   }): Promise<void>;
   downloadFullUpdate(options: {
     updateUrl: string;
     hash: string;
+    slowSwitch?: string;
   }): Promise<void>;
+  /**
+   * The transfers this process made for one version, oldest first, as a JSON
+   * array of {url, bytes, durationMs, firstByteMs?, ok, slow}; reading
+   * removes them. Never rejects. Older native modules lack this method.
+   */
+  getDownloadStats(hash: string): Promise<string>;
   downloadAndInstallApk(options: {
     url: string;
     target: string;

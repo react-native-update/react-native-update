@@ -22,7 +22,9 @@
     "v2": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"diff\":\"d.hdiff\",\"pdiff\":\"p.hdiff\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\",\"https://cdn2.example\"]}",
     "v2.forceBoot": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\"],\"config\":{\"forceBoot\":true}}",
     "body": "{\"packageVersion\":\"1.0.0\",\"hash\":\"cur\",\"buildTime\":\"1700000000\",\"cInfo\":{\"rnu\":\"10.0.0\",\"rn\":\"0.80.0\",\"os\":\"android 34\",\"uuid\":\"u-1\"},\"diffV\":2,\"bundleHash\":\"bh\"}",
-    "body.fresh": "{\"packageVersion\":\"1.0.0\",\"buildTime\":\"1700000000\",\"cInfo\":{\"rnu\":\"10.0.0\",\"rn\":\"0.80.0\",\"os\":\"ios 18.0\",\"uuid\":\"u-1\"},\"diffV\":2}"
+    "body.fresh": "{\"packageVersion\":\"1.0.0\",\"buildTime\":\"1700000000\",\"cInfo\":{\"rnu\":\"10.0.0\",\"rn\":\"0.80.0\",\"os\":\"ios 18.0\",\"uuid\":\"u-1\"},\"diffV\":2}",
+    "v2.slowSwitchOff": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"diff\":\"d.hdiff\",\"pdiff\":\"p.hdiff\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\",\"https://cdn2.example\"],\"slowSwitch\":{\"enabled\":false,\"firstByteMs\":4000}}",
+    "v2.slowSwitch": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"diff\":\"d.hdiff\",\"pdiff\":\"p.hdiff\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\",\"https://cdn2.example\"],\"slowSwitch\":{\"enabled\":true,\"firstByteMs\":3000,\"minKbps\":500,\"report\":true}}"
   },
   "rounds": [
     {
@@ -705,7 +707,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -811,7 +814,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1111,7 +1115,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1146,7 +1151,8 @@
               "strategy": "pdiff",
               "url": "https://cdn1.example/p.hdiff",
               "hash": "h2",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1252,7 +1258,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1304,6 +1311,840 @@
               "reason": "",
               "hash": "h2",
               "activated": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a slow mirror is given up once: the next one runs uninterrupted, then the slow one again",
+      "steps": [
+        {
+          "event": {
+            "type": "start",
+            "config": "@config",
+            "resetGeneration": 3,
+            "configGeneration": 5,
+            "sample": 0,
+            "deadline": 0,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "markIncomplete"
+            },
+            {
+              "type": "collectEnv"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "env",
+            "env": "@env",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "http",
+              "url": "https://a.example/checkUpdate/key",
+              "post": true,
+              "body": "@body",
+              "timeoutMs": 10000,
+              "callTimeoutMs": 15000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "http",
+            "now": 0,
+            "text": "@v2",
+            "at": 1700000000.9
+          },
+          "commands": [
+            {
+              "type": "checkInstalled",
+              "hash": "h2"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "installed",
+            "installed": false,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn1.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000,
+              "slowSwitch": "{}"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_SLOW",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn2.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn1.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "pdiff",
+              "url": "https://cdn2.example/p.hdiff",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "pdiff",
+              "url": "https://cdn1.example/p.hdiff",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "commit",
+              "hash": "h2",
+              "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\"}",
+              "activate": false,
+              "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"diff\\\":\\\"d.hdiff\\\",\\\"pdiff\\\":\\\"p.hdiff\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn2.example\\\"]}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
+              "resetGeneration": 3,
+              "configGeneration": 5
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "committed",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "finish",
+              "status": "downloaded",
+              "reason": "",
+              "hash": "h2",
+              "activated": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "after a slow switch the later strategies start at the other mirror",
+      "steps": [
+        {
+          "event": {
+            "type": "start",
+            "config": "@config",
+            "resetGeneration": 3,
+            "configGeneration": 5,
+            "sample": 0,
+            "deadline": 0,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "markIncomplete"
+            },
+            {
+              "type": "collectEnv"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "env",
+            "env": "@env",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "http",
+              "url": "https://a.example/checkUpdate/key",
+              "post": true,
+              "body": "@body",
+              "timeoutMs": 10000,
+              "callTimeoutMs": 15000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "http",
+            "now": 0,
+            "text": "@v2",
+            "at": 1700000000.9
+          },
+          "commands": [
+            {
+              "type": "checkInstalled",
+              "hash": "h2"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "installed",
+            "installed": false,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn1.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000,
+              "slowSwitch": "{}"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_SLOW",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn2.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "PATCH_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "pdiff",
+              "url": "https://cdn2.example/p.hdiff",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "PATCH_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn2.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "commit",
+              "hash": "h2",
+              "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\"}",
+              "activate": false,
+              "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"diff\\\":\\\"d.hdiff\\\",\\\"pdiff\\\":\\\"p.hdiff\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn2.example\\\"]}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
+              "resetGeneration": 3,
+              "configGeneration": 5
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "committed",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "finish",
+              "status": "downloaded",
+              "reason": "",
+              "hash": "h2",
+              "activated": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "DOWNLOAD_SLOW from an attempt that was not allowed to give up is an ordinary failure",
+      "steps": [
+        {
+          "event": {
+            "type": "start",
+            "config": "@config",
+            "resetGeneration": 3,
+            "configGeneration": 5,
+            "sample": 0,
+            "deadline": 0,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "markIncomplete"
+            },
+            {
+              "type": "collectEnv"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "env",
+            "env": "@env",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "http",
+              "url": "https://a.example/checkUpdate/key",
+              "post": true,
+              "body": "@body",
+              "timeoutMs": 10000,
+              "callTimeoutMs": 15000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "http",
+            "now": 0,
+            "text": "@v2",
+            "at": 1700000000.9
+          },
+          "commands": [
+            {
+              "type": "checkInstalled",
+              "hash": "h2"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "installed",
+            "installed": false,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn1.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000,
+              "slowSwitch": "{}"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_SLOW",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn2.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_SLOW",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn1.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_SLOW",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "pdiff",
+              "url": "https://cdn2.example/p.hdiff",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "commit",
+              "hash": "h2",
+              "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\"}",
+              "activate": false,
+              "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"diff\\\":\\\"d.hdiff\\\",\\\"pdiff\\\":\\\"p.hdiff\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn2.example\\\"]}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
+              "resetGeneration": 3,
+              "configGeneration": 5
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "committed",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "finish",
+              "status": "downloaded",
+              "reason": "",
+              "hash": "h2",
+              "activated": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the server turned slow switching off: no attempt may give up",
+      "steps": [
+        {
+          "event": {
+            "type": "start",
+            "config": "@config",
+            "resetGeneration": 3,
+            "configGeneration": 5,
+            "sample": 0,
+            "deadline": 0,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "markIncomplete"
+            },
+            {
+              "type": "collectEnv"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "env",
+            "env": "@env",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "http",
+              "url": "https://a.example/checkUpdate/key",
+              "post": true,
+              "body": "@body",
+              "timeoutMs": 10000,
+              "callTimeoutMs": 15000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "http",
+            "now": 0,
+            "text": "@v2.slowSwitchOff",
+            "at": 1700000000.9
+          },
+          "commands": [
+            {
+              "type": "checkInstalled",
+              "hash": "h2"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "installed",
+            "installed": false,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn1.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "commit",
+              "hash": "h2",
+              "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\"}",
+              "activate": false,
+              "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"diff\\\":\\\"d.hdiff\\\",\\\"pdiff\\\":\\\"p.hdiff\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn2.example\\\"],\\\"slowSwitch\\\":{\\\"enabled\\\":false,\\\"firstByteMs\\\":4000}}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
+              "resetGeneration": 3,
+              "configGeneration": 5
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "committed",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "finish",
+              "status": "downloaded",
+              "reason": "",
+              "hash": "h2",
+              "activated": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the server's thresholds reach the downloader as they are",
+      "steps": [
+        {
+          "event": {
+            "type": "start",
+            "config": "@config",
+            "resetGeneration": 3,
+            "configGeneration": 5,
+            "sample": 0,
+            "deadline": 0,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "markIncomplete"
+            },
+            {
+              "type": "collectEnv"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "env",
+            "env": "@env",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "http",
+              "url": "https://a.example/checkUpdate/key",
+              "post": true,
+              "body": "@body",
+              "timeoutMs": 10000,
+              "callTimeoutMs": 15000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "http",
+            "now": 0,
+            "text": "@v2.slowSwitch",
+            "at": 1700000000.9
+          },
+          "commands": [
+            {
+              "type": "checkInstalled",
+              "hash": "h2"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "installed",
+            "installed": false,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn1.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000,
+              "slowSwitch": "{\"enabled\":true,\"firstByteMs\":3000,\"minKbps\":500,\"report\":true}"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "commit",
+              "hash": "h2",
+              "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\"}",
+              "activate": false,
+              "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"diff\\\":\\\"d.hdiff\\\",\\\"pdiff\\\":\\\"p.hdiff\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn2.example\\\"],\\\"slowSwitch\\\":{\\\"enabled\\\":true,\\\"firstByteMs\\\":3000,\\\"minKbps\\\":500,\\\"report\\\":true}}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
+              "resetGeneration": 3,
+              "configGeneration": 5
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "committed",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "finish",
+              "status": "downloaded",
+              "reason": "",
+              "hash": "h2",
+              "activated": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a crash hold keeps the mirror, however slow: its partial survives to the next launch",
+      "steps": [
+        {
+          "event": {
+            "type": "start",
+            "config": "@config",
+            "resetGeneration": 3,
+            "configGeneration": 5,
+            "sample": 0,
+            "deadline": 0,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "markIncomplete"
+            },
+            {
+              "type": "collectEnv"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "env",
+            "env": "@env",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "http",
+              "url": "https://a.example/checkUpdate/key",
+              "post": true,
+              "body": "@body",
+              "timeoutMs": 10000,
+              "callTimeoutMs": 15000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "http",
+            "now": 0,
+            "text": "@v2",
+            "at": 1700000000.9
+          },
+          "commands": [
+            {
+              "type": "checkInstalled",
+              "hash": "h2"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "installed",
+            "installed": false,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "diff",
+              "url": "https://cdn1.example/d.hdiff",
+              "hash": "h2",
+              "originHash": "cur",
+              "deadline": 600000,
+              "slowSwitch": "{}"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "PATCH_FAILED",
+            "crashHold": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "pdiff",
+              "url": "https://cdn1.example/p.hdiff",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "commit",
+              "hash": "h2",
+              "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"crashRescue\":true}",
+              "activate": true,
+              "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"diff\\\":\\\"d.hdiff\\\",\\\"pdiff\\\":\\\"p.hdiff\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn2.example\\\"]}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
+              "resetGeneration": 3,
+              "configGeneration": 5
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "committed",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "finish",
+              "status": "downloaded",
+              "reason": "",
+              "hash": "h2",
+              "activated": true
             }
           ]
         }
@@ -1375,7 +2216,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1410,7 +2252,8 @@
               "strategy": "pdiff",
               "url": "https://cdn1.example/p.hdiff",
               "hash": "h2",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1427,7 +2270,8 @@
               "strategy": "full",
               "url": "https://cdn1.example/f.ppk",
               "hash": "h2",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1549,7 +2393,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 601000
+              "deadline": 601000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1566,7 +2411,8 @@
               "strategy": "full",
               "url": "https://cdn1.example/f.ppk",
               "hash": "h2",
-              "deadline": 1201000
+              "deadline": 1201000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1672,7 +2518,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 601000
+              "deadline": 601000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1707,7 +2554,8 @@
               "strategy": "full",
               "url": "https://cdn1.example/f.ppk",
               "hash": "h2",
-              "deadline": 1201001
+              "deadline": 1201001,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -1917,7 +2765,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -2021,7 +2870,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -2126,7 +2976,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -2230,7 +3081,8 @@
               "strategy": "pdiff",
               "url": "https://cdn1.example/p.hdiff",
               "hash": "h2",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -2533,7 +3385,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },
@@ -2782,7 +3635,8 @@
               "url": "https://cdn1.example/d.hdiff",
               "hash": "h2",
               "originHash": "cur",
-              "deadline": 600000
+              "deadline": 600000,
+              "slowSwitch": "{}"
             }
           ]
         },

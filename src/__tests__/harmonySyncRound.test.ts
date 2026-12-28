@@ -87,7 +87,10 @@ async function replay(round: Round) {
   let next = 0;
   // The event that answers the command being run: the vector's next one.
   const expected = () => steps[next]?.event ?? {};
-  const download = async () => {
+  // Each download as [url, slowSwitch], the last argument of every starter.
+  const downloads: unknown[][] = [];
+  const download = async (...args: unknown[]) => {
+    downloads.push([args[0], args[args.length - 1]]);
     const event = expected();
     if (event.ok !== true) {
       throw event.code === undefined
@@ -157,7 +160,7 @@ async function replay(round: Round) {
     result: () => unknown;
   };
   await runtime.run(context, '');
-  return { sent, steps, result: runtime.result(), values };
+  return { sent, steps, result: runtime.result(), values, downloads };
 }
 
 const rounds = (vectorsFile.rounds as Round[]).filter(replayable);
@@ -169,7 +172,13 @@ describe('harmony round adapter', () => {
 
   for (const round of rounds) {
     test(round.name, async () => {
-      const { sent, steps, result, values } = await replay(round);
+      const { sent, steps, result, values, downloads } = await replay(round);
+      expect(downloads).toEqual(
+        steps
+          .flatMap(({ commands }) => commands)
+          .filter(({ type }) => type === 'download')
+          .map(({ url, slowSwitch }) => [url, slowSwitch ?? ''])
+      );
       expect(sent.map(answer)).toEqual(steps.map(({ event }) => answer(event)));
       // The start carries the round's facts as the adapter sampled them.
       expect(sent[0]).toMatchObject({

@@ -222,6 +222,19 @@ interface NativePatchCoreBindings {
     total: number,
   ): string;
 
+  /**
+   * 是否因为太慢放弃当前线路(cpp/patch_core/slow_transfer.h,与 Android/iOS
+   * 共用):定时调用,返回下一个状态(JSON 文本),其 "slow" 为 true 时应中断。
+   * remaining 为 -1 表示总长未知。
+   */
+  slowTransferStep(
+    policy: string,
+    state: string,
+    nowMs: number,
+    received: number,
+    remaining: number,
+  ): string;
+
   // 落盘布局迁移(cpp/patch_core/stored_items.h,与 Android/iOS 共用):
   // 旧/新存储的扁平键值数组 [k, v, k, v, ...],返回计划 JSON
   // {schemaVersion, migrated, puts, removes};未知布局返回 'null'。IO 在 StoreSchema.ts。

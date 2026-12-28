@@ -35,6 +35,13 @@ export const errorCodes: ErrorCode[] = [
     doc: 'Native download failed (network error, bad HTTP status, truncated body).',
   },
   {
+    name: 'DownloadSlow',
+    value: 'DOWNLOAD_SLOW',
+    doc:
+      'The mirror was too slow and another one is left to try. Only a download\n' +
+      'started with a slowSwitch policy is ever given up for this.',
+  },
+  {
     name: 'DeltaFailed',
     value: 'PATCH_FAILED',
     encoded: true,
@@ -181,6 +188,20 @@ export const installRecord = {
 // check's endpoint fallback keeps the same budget (src/endpoint.ts).
 export const maxQueryRequests = 8;
 
+// Giving up on a mirror that is too slow (cpp/patch_core/slow_transfer.h).
+// `version` is the constant JS reads to learn that the native downloaders
+// understand the slowSwitch option (missing = 0: they do not); the defaults
+// apply to every threshold the server's slowSwitch object leaves out.
+export const slowSwitch = {
+  version: 1,
+  defaults: {
+    FirstByteMs: 4 * 1000,
+    WindowMs: 10 * 1000,
+    MinKbps: 1000,
+    MinRemainingMs: 15 * 1000,
+  },
+};
+
 // cpp/patch_core/state_ops.h. Android has no caller of ClearFirstTime.
 export const stateOperations: { name: string; value: number; hosts: Host[] }[] = [
   { name: 'SwitchVersion', value: 1, hosts: ['java', 'arkts'] },
@@ -258,6 +279,7 @@ export const jniFunctions: Record<string, string> = {
   'ResumePlan.planRequest': 'ResumePlanRequest',
   'ResumePlan.classifyResponse': 'ResumeClassifyResponse',
   'ResumePlan.sidecar': 'ResumeSidecar',
+  'SlowTransfer.step': 'SlowTransferStep',
   'StoreMigration.migrateStoredItems': 'StoredItemsMigrate',
 };
 
@@ -289,6 +311,7 @@ export const napiFunctions: Record<string, string> = {
   resumePlanRequest: 'ResumePlanRequest',
   resumeClassifyResponse: 'ResumeClassifyResponse',
   resumeSidecar: 'ResumeSidecar',
+  slowTransferStep: 'SlowTransferStep',
   migrateStoredItems: 'MigrateStoredItems',
 };
 

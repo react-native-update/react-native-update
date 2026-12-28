@@ -1,0 +1,27 @@
+{
+  "description": "Transfers ticked every 500 ms (tickMs overrides) through phases of a constant rate; slowAt is when pushy::slow::StepJson first says slow, null for never. policy is the server's slowSwitch object (a string is passed as is), total the body size, -1 when unknown.",
+  "transfers": [
+    {"name": "no byte within 4 s", "policy": {}, "total": 30000000, "phases": [{"ms": 10000, "kbps": 0}], "slowAt": 4500},
+    {"name": "no byte, total unknown yet", "policy": {}, "total": -1, "phases": [{"ms": 10000, "kbps": 0}], "slowAt": 4500},
+    {"name": "the first byte arrives just in time, then full speed", "policy": {}, "total": 30000000, "phases": [{"ms": 4000, "kbps": 0}, {"ms": 20000, "kbps": 8000}], "slowAt": null},
+    {"name": "sustained 500 kbps with a long way to go", "policy": {}, "total": 30000000, "phases": [{"ms": 20000, "kbps": 500}], "slowAt": 10500},
+    {"name": "exactly 1 Mbps is not slow", "policy": {}, "total": 30000000, "phases": [{"ms": 30000, "kbps": 1000}], "slowAt": null},
+    {"name": "just below 1 Mbps", "policy": {}, "total": 30000000, "phases": [{"ms": 20000, "kbps": 992}], "slowAt": 10500},
+    {"name": "slow but nearly done: under 15 s to go", "policy": {}, "total": 2300000, "phases": [{"ms": 12000, "kbps": 800}], "slowAt": null},
+    {"name": "a small archive finishes slowly", "policy": {}, "total": 100000, "phases": [{"ms": 8000, "kbps": 100}], "slowAt": null},
+    {"name": "fast, then a stall", "policy": {}, "total": 30000000, "phases": [{"ms": 10000, "kbps": 8000}, {"ms": 20000, "kbps": 0}], "slowAt": 19000},
+    {"name": "fast, then slow: the window has to fill with slow bytes", "policy": {}, "total": 30000000, "phases": [{"ms": 20000, "kbps": 8000}, {"ms": 20000, "kbps": 400}], "slowAt": 29500},
+    {"name": "a dip shorter than the window", "policy": {}, "total": 30000000, "phases": [{"ms": 12000, "kbps": 4000}, {"ms": 5000, "kbps": 0}, {"ms": 20000, "kbps": 4000}], "slowAt": null},
+    {"name": "everything received: never slow", "policy": {}, "total": 1000000, "phases": [{"ms": 1000, "kbps": 8000}, {"ms": 20000, "kbps": 0}], "slowAt": null},
+    {"name": "unknown total: a trickle is left alone", "policy": {}, "total": -1, "phases": [{"ms": 60000, "kbps": 50}], "slowAt": null},
+    {"name": "unknown total: a window without a byte", "policy": {}, "total": -1, "phases": [{"ms": 2000, "kbps": 800}, {"ms": 20000, "kbps": 0}], "slowAt": 12000},
+    {"name": "suspended before the first byte: that time does not count", "policy": {}, "total": 30000000, "phases": [{"ms": 3000, "kbps": 0}, {"ms": 60000, "kbps": 0, "tickMs": 60000}, {"ms": 900, "kbps": 0}, {"ms": 3000, "kbps": 4000}], "slowAt": null},
+    {"name": "suspended mid-transfer: the window starts over", "policy": {}, "total": 30000000, "phases": [{"ms": 9000, "kbps": 400}, {"ms": 60000, "kbps": 0, "tickMs": 60000}, {"ms": 9500, "kbps": 400}], "slowAt": null},
+    {"name": "suspended mid-transfer, still slow afterwards", "policy": {}, "total": 30000000, "phases": [{"ms": 9000, "kbps": 400}, {"ms": 60000, "kbps": 0, "tickMs": 60000}, {"ms": 20000, "kbps": 400}], "slowAt": 79000},
+    {"name": "server thresholds", "policy": {"windowMs": 5000, "minKbps": 600, "minRemainingMs": 1000}, "total": 30000000, "phases": [{"ms": 20000, "kbps": 500}], "slowAt": 5500},
+    {"name": "a server first-byte limit", "policy": {"firstByteMs": 8000}, "total": 30000000, "phases": [{"ms": 20000, "kbps": 0}], "slowAt": 8500},
+    {"name": "invalid thresholds take the defaults", "policy": {"windowMs": 0, "minKbps": "fast", "minRemainingMs": -1, "firstByteMs": null}, "total": 30000000, "phases": [{"ms": 20000, "kbps": 500}], "slowAt": 10500},
+    {"name": "a policy that does not parse takes the defaults", "policy": "{", "total": 30000000, "phases": [{"ms": 10000, "kbps": 0}], "slowAt": 4500},
+    {"name": "without a policy nothing is slow", "policy": "", "total": 30000000, "phases": [{"ms": 60000, "kbps": 0}], "slowAt": null}
+  ]
+}

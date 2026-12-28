@@ -24,6 +24,25 @@ export interface VersionInfo {
   full?: string;
 }
 
+/**
+ * The server's slow-mirror switching policy (thresholds judged natively,
+ * cpp/patch_core/slow_transfer.h). Only `enabled: false` turns it off; a
+ * missing or invalid threshold takes the native default.
+ */
+export interface SlowSwitchPolicy {
+  enabled?: boolean;
+  /** No body byte for this long. */
+  firstByteMs?: number;
+  /** Below minKbps on average over windowMs… */
+  windowMs?: number;
+  /** Kilobits per second. */
+  minKbps?: number;
+  /** …while the rest would take longer than this at that rate. */
+  minRemainingMs?: number;
+  /** Whether to report per-mirror download speeds. */
+  report?: boolean;
+}
+
 interface RootResult {
   upToDate?: boolean;
   expired?: boolean;
@@ -32,6 +51,11 @@ interface RootResult {
   paused?: 'app' | 'package';
   message?: string;
   paths?: string[];
+  /**
+   * Whether and when a download is given up for the next mirror because it is
+   * too slow. Absent: on, with the native defaults.
+   */
+  slowSwitch?: SlowSwitchPolicy;
   /**
    * Server verdict on the reported bundleHash: 'matched' — the installed
    * binary is registered; 'rebuiltSameJs' — repackaged binary with identical

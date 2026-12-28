@@ -161,11 +161,16 @@ PUSHY_HIDDEN NSString *PushyOptionUrlKey(void);
 // patch, promote, cleanup), shared by JS calls and the native round.
 PUSHY_HIDDEN dispatch_queue_t PushyFileQueue(void);
 
+// The measured transfers of this process for one version, removed as they are
+// read: a JSON array of what RCTPushyDownloader's transferHandler gets.
+PUSHY_HIDDEN NSString *PushyTakeTransfers(NSString *hash);
+
 // The download → unzip → patch → install pipeline and version activation. No
 // bridge needed: JS calls and the native round share it.
 @interface RCTPushyInstaller : NSObject
 // options: url (PushyOptionUrlKey), hash, originHash (diff only), optional
-// deadlineUptime. progress may be nil. callback runs on the file queue, or
+// deadlineUptime and slowSwitch (without it the callback never sees
+// DOWNLOAD_SLOW). progress may be nil. callback runs on the file queue, or
 // synchronously when nothing has to be downloaded (invalid options, version
 // already installed, deadline already passed).
 + (void)fetch:(PushyType)type
@@ -192,6 +197,9 @@ extern PUSHY_HIDDEN NSString *pushyLaunchVersion;
 @end
 
 #pragma mark - RCTPushyOrchestrator.mm
+
+// Whether a crash is being held: JS is dead, the process has seconds.
+PUSHY_HIDDEN BOOL PushyIsCrashHeld(void);
 
 // Native cold-start update check (NATIVE_CHECKUPDATE_DESIGN §10): runs once
 // per process, a few seconds after launch, entirely independent of the app

@@ -19,4 +19,7 @@ export class DownloadTaskParams {
   // Native cold-start orchestrator's absolute monotonic-uptime deadline. Zero
   // uses the normal public download API's 10-minute whole-call cap.
   deadlineUptimeMs: number = 0;
+  // slowSwitch 策略(JSON 文本,见 TransferMonitor):允许因线路太慢以
+  // DOWNLOAD_SLOW 中断;空串表示从不因慢中断。
+  slowSwitch: string = '';
 }

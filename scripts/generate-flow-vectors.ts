@@ -17,6 +17,7 @@ import { fileURLToPath, URL } from 'node:url';
 import {
   buildCheckRequestBody,
   decideDownload,
+  demoteSlowMirror,
   isInRollout,
   isMirrorRetryableCode,
   isValidCheckResult,
@@ -25,12 +26,15 @@ import {
   orderEndpointCandidates,
   resolveCheckResult,
   shouldActivateAfterDownload,
+  slowSwitchPolicy,
 } from '../src/updateFlowCore';
 
 const impls: Record<string, (...args: any[]) => any> = {
   murmurhash3_32_gc,
   isInRollout,
   isMirrorRetryableCode,
+  slowSwitchPolicy,
+  demoteSlowMirror,
   joinUrls,
   orderEndpointCandidates,
   buildCheckRequestBody,
@@ -93,6 +97,37 @@ export const buildVectors = (): FlowVector[] => {
   add('isMirrorRetryableCode', 'DOWNLOAD_FAILED');
   add('isMirrorRetryableCode', '');
   add('isMirrorRetryableCode'); // undefined code
+  add('isMirrorRetryableCode', 'DOWNLOAD_SLOW');
+
+  // slowSwitchPolicy — on by default, off only when the server says so
+  for (const slowSwitch of [
+    undefined,
+    null,
+    false,
+    true,
+    0,
+    'off',
+    [],
+    {},
+    { enabled: false, firstByteMs: 4000 },
+    { enabled: true, firstByteMs: 4000, minKbps: 500, report: true },
+    { enabled: null },
+    { enabled: 0 },
+    { firstByteMs: 'x', later: { nested: [1, null] } },
+  ]) {
+    add('slowSwitchPolicy', { update: true, slowSwitch });
+  }
+
+  // demoteSlowMirror — by host, order otherwise kept
+  const mirrors = ['https://a.x/1', 'https://b.x/1', 'https://c.x/1'];
+  add('demoteSlowMirror', mirrors, 'https://a.x/1');
+  add('demoteSlowMirror', mirrors, 'https://b.x/other');
+  add('demoteSlowMirror', mirrors, 'https://c.x');
+  add('demoteSlowMirror', mirrors, 'https://d.x/1');
+  add('demoteSlowMirror', ['https://a.x/p/1', 'https://a.x/q/1'], 'https://a.x/q/1');
+  add('demoteSlowMirror', ['https://a.x:8/1', 'a.x/1'], 'https://a.x/1');
+  add('demoteSlowMirror', ['https://u:p@a.x/1', 'https://b.x/1'], 'https://a.x/1');
+  add('demoteSlowMirror', [], 'https://a.x/1');
 
   // isInRollout — boundaries around murmur('test1') % 100 === 62
   add('isInRollout', 63, 'test1');
@@ -256,6 +291,17 @@ export const buildVectors = (): FlowVector[] => {
       ...root,
       expVersion: { ...gray(100), config: { rollout: { other: 100 } } },
     },
+    identity
+  );
+  // slowSwitch belongs to the mirrors: an in-rollout target inherits it
+  add(
+    'resolveCheckResult',
+    { ...root, slowSwitch: { enabled: false }, expVersion: gray(63) },
+    identity
+  );
+  add(
+    'resolveCheckResult',
+    { ...root, slowSwitch: { minKbps: 500 }, expVersion: gray(62) },
     identity
   );
   // in-rollout target without root paths: nothing inherited
