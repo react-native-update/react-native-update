@@ -346,18 +346,6 @@ public class UpdateModule extends NativePushySpec {
     }
 
     /**
-     * What earlier downloads left of a version's archives (UpdateContext
-     * .partialDownloads), as JSON text; never rejects.
-     */
-    @ReactMethod
-    @Override
-    public void getPartialDownloads(final ReadableMap options, final Promise promise) {
-        promise.resolve(updateContext.partialDownloads(
-            options.hasKey("hash") ? options.getString("hash") : null,
-            options.hasKey("originHash") ? options.getString("originHash") : null).toString());
-    }
-
-    /**
      * JS obtained a valid check response for this config in this process; the
      * delayed native round then skips its duplicate request (§10.3).
      */

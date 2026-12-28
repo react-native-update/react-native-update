@@ -30,25 +30,18 @@ final class TransferMonitor implements Closeable {
     private long endNanos;
     private long received;
     private long onDisk;
-    private long total;
+    private long total = -1;
     private String state = "";
     private boolean slow;
     private boolean closed;
 
-    /**
-     * Starts watching a request that continues from onDisk bytes of an
-     * archive of total bytes (-1 when unknown); without a policy (null or
-     * empty) it only measures.
-     */
-    static TransferMonitor start(
-        @Nullable String policy, long onDisk, long total, Runnable abort) {
-        return start(policy, onDisk, total, abort, SlowTransfer::step);
+    /** Starts watching; without a policy (null or empty) it only measures. */
+    static TransferMonitor start(@Nullable String policy, Runnable abort) {
+        return start(policy, abort, SlowTransfer::step);
     }
 
-    static TransferMonitor start(
-        @Nullable String policy, long onDisk, long total, Runnable abort, Core core) {
+    static TransferMonitor start(@Nullable String policy, Runnable abort, Core core) {
         TransferMonitor monitor = new TransferMonitor(policy == null ? "" : policy, abort, core);
-        monitor.setArchive(onDisk, total);
         if (!monitor.policy.isEmpty()) {
             Threads.startDaemon("pushy-transfer-monitor", monitor::watch);
         }

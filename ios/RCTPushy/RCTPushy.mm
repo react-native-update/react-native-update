@@ -338,13 +338,6 @@ RCT_EXPORT_METHOD(getDownloadStats:(NSString *)hash
     resolve(PushyTakeTransfers(hash ?: @""));
 }
 
-RCT_EXPORT_METHOD(getPartialDownloads:(NSDictionary *)options
-                  resolver:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-{
-    resolve(PushyJsonString(PushyPartialDownloads(PushyOptionString(options, @"hash"))) ?: @"{}");
-}
-
 RCT_EXPORT_METHOD(downloadAndInstallApk:(NSDictionary *)options
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)

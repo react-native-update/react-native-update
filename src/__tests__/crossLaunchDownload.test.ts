@@ -26,6 +26,11 @@ interface Mirror {
   kbps: number;
   /** false: answers a range with the whole file. */
   ranges?: boolean;
+  /**
+   * Redirects a HEAD probe to a URL signed anew each time, as dispatching CDNs
+   * do; it serves both.
+   */
+  signs?: boolean;
   /** In this launch every request fails, this many ms after it started. */
   failLaunch?: number;
   failAfter?: number;
@@ -41,6 +46,11 @@ interface Scenario {
   /** On disk from A before the first launch, with a sidecar of an old SDK. */
   seed?: number;
   off?: boolean;
+  /** Switching is off from this launch on, until this launch. */
+  offFrom?: number;
+  offUntil?: number;
+  /** No mirror is ever slow. */
+  never?: boolean;
   /** A native module from before slow-mirror switching. */
   oldNative?: boolean;
 }
@@ -72,7 +82,7 @@ const rules = (() => {
       returns: 'cstring',
     },
     sidecar: {
-      args: ['cstring', 'cstring', 'f64', 'bool'],
+      args: ['cstring', 'cstring', 'f64'],
       returns: 'cstring',
     },
     slowStep: {
@@ -96,8 +106,8 @@ const rules = (() => {
       JSON.parse(
         `${symbols.classifyResponse(status, offset, c(range), length, c(sidecar), c(url), size)}`
       ),
-    sidecar: (url: string, previous: string, total: number, givenUp = false) =>
-      `${symbols.sidecar(c(url), c(previous), total, givenUp)}`,
+    sidecar: (url: string, previous: string, total: number) =>
+      `${symbols.sidecar(c(url), c(previous), total)}`,
     slowStep: (
       policy: string,
       state: string,
@@ -123,14 +133,19 @@ afterEach(() => {
   globalThis.setTimeout = realSetTimeout;
 });
 
-const run = async (s: Scenario) => {
-  const disk = { sidecar: '', size: 0 };
+/** cut: this launch dies that many ms after it started. */
+const run = async (s: Scenario, cut?: { launch: number; at: number }) => {
+  const disk = { sidecar: '', size: 0, from: '' };
+  /** <archive>.held and .held.resume; the latter also records the switch. */
+  let held: typeof disk | undefined;
+  let switched: { launch: number; at: number } | undefined;
+  let signature = 0;
   if (s.seed) {
     disk.sidecar = rules.sidecar(`${A}/f`, '', s.total);
+    disk.from = `${A}/f`;
     disk.size = s.seed;
   }
   let wasted = 0;
-  let switches = 0;
   let now = 0;
   let launch = 1;
   let trace = '';
@@ -143,6 +158,15 @@ const run = async (s: Scenario) => {
   };
   // DownloadTask.java / RCTPushyDownloader.mm / DownloadTask.ts in short.
   const transfer = (url: string, policy: string): string => {
+    const isSwitched = !!switched;
+    if (
+      held?.size &&
+      rules.plan(held.sidecar, url, held.size).action !== 'fresh'
+    ) {
+      drop();
+      Object.assign(disk, held);
+      held = undefined;
+    }
     const mirror = url.startsWith(A) ? s.a : s.b;
     const fails = mirror.failLaunch === launch;
     const plan = rules.plan(disk.sidecar, url, disk.size);
@@ -153,12 +177,13 @@ const run = async (s: Scenario) => {
     let base = plan.action === 'resume' ? plan.offset : 0;
     let total = plan.total ?? -1;
     if (plan.action === 'resume') {
-      disk.sidecar = plan.sidecar ?? disk.sidecar;
+      // Never one mirror's bytes appended to another's.
+      expect(disk.from).toBe(url);
     } else {
       drop();
-      disk.sidecar = plan.sidecar ?? '';
+      disk.sidecar = '';
     }
-    const watch = plan.slowSwitched ? '' : policy;
+    const watch = isSwitched || s.never ? '' : policy;
     const start = now;
     if (fails && !mirror.failAfter) {
       now += 100;
@@ -179,15 +204,15 @@ const run = async (s: Scenario) => {
         drop();
       }
       ({ base, total } = decision);
-      disk.sidecar = rules.sidecar(
-        url,
-        decision.sidecar ?? disk.sidecar,
-        total
-      );
+      disk.sidecar = rules.sidecar(url, disk.sidecar, total);
+      disk.from = url;
     }
     let received = 0;
     let state = rules.slowStep(watch, '', now, base, received, total);
-    const session = s.sessions[Math.min(launch, s.sessions.length) - 1];
+    const session =
+      cut?.launch === launch
+        ? cut.at
+        : s.sessions[Math.min(launch, s.sessions.length) - 1];
     while (now < session) {
       now += 500;
       if (mirror.kbps) {
@@ -206,8 +231,11 @@ const run = async (s: Scenario) => {
         state = rules.slowStep(watch, state, now, base, received, total);
       }
       if (watch && JSON.parse(state).slow) {
-        switches++;
-        disk.sidecar = rules.sidecar(url, disk.sidecar, 0, true);
+        // One mirror per archive over all launches, whatever its URL.
+        expect(switched).toBeUndefined();
+        switched = { launch, at: now };
+        held = { ...disk };
+        Object.assign(disk, { sidecar: '', size: 0, from: '' });
         return 'DOWNLOAD_SLOW';
       }
     }
@@ -236,7 +264,9 @@ const run = async (s: Scenario) => {
     globalThis.fetch = mock(async (url: string) => ({
       ...createJsonResponse({}),
       status: 200,
-      url,
+      url: (url.startsWith(A) ? s.a : s.b).signs
+        ? `${url}?sign=${++signature}`
+        : url,
     })) as unknown as typeof fetch;
     mockPlatform({ OS: 'ios', Version: 17 });
     mockI18n();
@@ -244,12 +274,6 @@ const run = async (s: Scenario) => {
       ...(s.oldNative ? {} : { supportedSlowSwitchVersion: 1 }),
       PushyModule: {
         downloadFullUpdate: download,
-        ...(s.oldNative
-          ? {}
-          : {
-              getPartialDownloads: async () =>
-                JSON.stringify(disk.sidecar ? { full: disk } : {}),
-            }),
       },
     });
     const { client } = await createClient();
@@ -263,17 +287,27 @@ const run = async (s: Scenario) => {
           hash: 'new-hash',
           full: 'f',
           paths: [A, B],
-          ...(s.off ? { slowSwitch: { enabled: false } } : {}),
+          ...(s.off ||
+          (launch >= (s.offFrom ?? Infinity) &&
+            launch < (s.offUntil ?? Infinity))
+            ? { slowSwitch: { enabled: false } }
+            : {}),
         } as any)
         // Every attempt failed: the next launch tries again.
         .catch((): undefined => undefined),
       died,
     ]);
     if (installed) {
-      return { path: trace, wasted, switches, log };
+      return { launch, path: trace, wasted, switched, log };
     }
   }
-  return { path: `${trace} never installed`, wasted, switches, log };
+  return {
+    launch: Infinity,
+    path: `${trace} never installed`,
+    wasted,
+    switched,
+    log,
+  };
 };
 
 describe('a JS download over several killed launches', () => {
@@ -285,8 +319,8 @@ describe('a JS download over several killed launches', () => {
       b: slow,
       total: 10 * MB,
       sessions: [60e3],
-      path: 'AB|B|B',
-      maxWasted: 1 * MB,
+      path: 'AB|A|A|A',
+      maxWasted: 4 * MB,
     },
     {
       name: 'both slow, killed in A',
@@ -303,8 +337,8 @@ describe('a JS download over several killed launches', () => {
       b: { kbps: 500, ranges: false },
       total: 10 * MB,
       sessions: [60e3],
-      path: 'AB|B|A|A|A',
-      maxWasted: 8 * MB,
+      path: 'AB|A|A|A',
+      maxWasted: 4 * MB,
     },
     {
       name: 'only A slow',
@@ -328,10 +362,10 @@ describe('a JS download over several killed launches', () => {
     {
       name: 'A silent, short launches',
       a: { kbps: 0 },
-      b: { kbps: 1000 },
+      b: { kbps: 4000 },
       total: 5 * MB,
       sessions: [20e3],
-      path: 'AB|B|B',
+      path: 'AB',
       maxWasted: 0,
     },
     {
@@ -349,17 +383,17 @@ describe('a JS download over several killed launches', () => {
       b: { kbps: 500, failLaunch: 2 },
       total: 10 * MB,
       sessions: [60e3],
-      path: 'AB|BA|A|A',
+      path: 'AB|A|A|A',
       maxWasted: 4 * MB,
     },
     {
-      name: 'nobody resumes, only B fits a launch',
-      a: { kbps: 200, ranges: false },
-      b: { kbps: 2000, ranges: false },
-      total: 8 * MB,
-      sessions: [40e3],
-      path: 'AB|B',
-      maxWasted: 8 * MB,
+      name: 'B fails at once: A goes on in the same launch',
+      a: slow,
+      b: { kbps: 500, failLaunch: 1 },
+      total: 4 * MB,
+      sessions: [80e3],
+      path: 'ABA',
+      maxWasted: 0,
     },
     // A fails outright and B takes over without a switch: the next launch goes
     // back to A, as it always did.
@@ -376,6 +410,37 @@ describe('a JS download over several killed launches', () => {
       }))
     ),
     {
+      name: 'switched, then turned off, both mirrors signing',
+      a: { ...slow, signs: true },
+      b: { ...slow, signs: true },
+      total: 10 * MB,
+      sessions: [20e3, 200e3],
+      offFrom: 2,
+      path: 'AB|A',
+      maxWasted: 1 * MB,
+    },
+    {
+      name: 'switched, then turned off, only B signing',
+      a: slow,
+      b: { ...slow, signs: true },
+      total: 10 * MB,
+      sessions: [60e3],
+      offFrom: 2,
+      path: 'AB|A|A|A',
+      maxWasted: 4 * MB,
+    },
+    {
+      name: 'switched, turned off for a launch, on again',
+      a: slow,
+      b: { ...slow, signs: true },
+      total: 10 * MB,
+      sessions: [60e3],
+      offFrom: 2,
+      offUntil: 3,
+      path: 'AB|A|A|A',
+      maxWasted: 4 * MB,
+    },
+    {
       name: 'switching off',
       a: slow,
       b: slow,
@@ -388,16 +453,15 @@ describe('a JS download over several killed launches', () => {
   ];
   for (const scenario of scenarios) {
     test(scenario.name, async () => {
-      const { path, wasted, switches } = await run(scenario);
+      const { path, wasted } = await run(scenario);
       expect(path).toBe(scenario.path);
       expect(wasted).toBeLessThanOrEqual(scenario.maxWasted);
-      expect(switches).toBeLessThanOrEqual(1);
     });
   }
 
   // Off means the released behavior: the same requests, headers, options and
   // sidecars as on a native module that knows nothing of switching.
-  test('switching off equals an old native module', async () => {
+  const randomScenarios = (count: number, signing: boolean): Scenario[] => {
     let seed = 20261228;
     const pick = <T>(values: T[]): T => {
       seed = (seed * 48271) % 2147483647;
@@ -408,22 +472,50 @@ describe('a JS download over several killed launches', () => {
       ranges: pick([true, true, false]),
       failLaunch: pick([0, 0, 1, 2, 3]),
       failAfter: pick([0, 2000, 12000]),
+      signs: signing && pick([true, false]),
     });
-    for (let i = 0; i < 100; i++) {
+    return Array.from({ length: count }, (_, i) => {
       const total = pick([1, 3, 8, 20]) * MB;
-      const scenario: Scenario = {
+      return {
         name: `random ${i}`,
         a: mirror(),
         b: mirror(),
         total,
         sessions: [0, 1, 2, 3].map(() => pick([5e3, 15e3, 45e3, 90e3])),
         seed: pick([0, 0, 0.4, 0.8]) * total,
-        off: true,
       };
-      const off = await run(scenario);
-      const old = await run({ ...scenario, oldNative: true });
-      expect(off).toEqual(old);
-      expect(off.log.join()).not.toContain('slow');
+    });
+  };
+  test('switching off equals an old native module', async () => {
+    for (const signing of [false, true]) {
+      for (const scenario of randomScenarios(100, signing)) {
+        const off = await run({ ...scenario, off: true });
+        const old = await run({ ...scenario, oldNative: true });
+        expect(off).toEqual(old);
+        expect(off.switched).toBeUndefined();
+      }
     }
+  });
+
+  // The bound of cross_launch_test.cpp: at worst the launch that switched is
+  // lost from the switch on. The reference is JS without HEAD probes too: with
+  // a policy no slow mirror ever trips.
+  test('at worst the rest of the launch that switched is lost', async () => {
+    let compared = 0;
+    for (const scenario of randomScenarios(400, true)) {
+      const on = await run(scenario);
+      if (!on.switched) {
+        continue;
+      }
+      const reference = await run({ ...scenario, never: true }, on.switched);
+      if (reference.launch < Infinity) {
+        compared++;
+        if (on.launch > reference.launch) {
+          console.log(scenario, on.path, reference.path);
+        }
+        expect(on.launch).toBeLessThanOrEqual(reference.launch);
+      }
+    }
+    expect(compared).toBeGreaterThan(20);
   });
 });

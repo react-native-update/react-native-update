@@ -75,8 +75,6 @@ interface ResumeRequestPlan {
   total?: number;
   offset?: number;
   headers?: Record<string, string>;
-  slowSwitched?: boolean;
-  sidecar?: string;
 }
 
 interface ResumeResponseDecision {
@@ -86,31 +84,6 @@ interface ResumeResponseDecision {
   base?: number;
   encoded?: boolean;
   persistSidecar?: boolean;
-  sidecar?: string;
-}
-
-/** 早先的下载给某个归档留下的东西,供镜像排序(flowcore::OrderMirrors)。 */
-export interface PartialDownload {
-  sidecar: string;
-  size: number;
-}
-
-const resumeSidecarPath = (targetFile: string): string => `${targetFile}.resume`;
-
-/** 没有 sidecar(或读不了)时为 undefined。 */
-export function partialDownload(targetFile: string): PartialDownload | undefined {
-  try {
-    const path = resumeSidecarPath(targetFile);
-    if (!fileIo.accessSync(path) || fileIo.statSync(path).size > MAX_SIDECAR_BYTES) {
-      return undefined;
-    }
-    return {
-      sidecar: fileIo.readTextSync(path),
-      size: fileIo.accessSync(targetFile) ? fileIo.statSync(targetFile).size : 0,
-    };
-  } catch (e) {
-    return undefined;
-  }
 }
 
 export class DownloadTask {
@@ -145,10 +118,14 @@ export class DownloadTask {
     this.eventHub = EventHub.getInstance();
   }
 
+  private resumeSidecarPath(targetFile: string): string {
+    return `${targetFile}.resume`;
+  }
+
   // sidecar 原文;不存在、超过 sidecar 应有的大小或读失败时为 ""
   // (共享内核把这些都当作“没有可信的 partial”)。
   private async readSidecarText(targetFile: string): Promise<string> {
-    const sidecar = resumeSidecarPath(targetFile);
+    const sidecar = this.resumeSidecarPath(targetFile);
     try {
       if (!fileIo.accessSync(sidecar)) {
         return '';
@@ -169,30 +146,23 @@ export class DownloadTask {
   private async writeSidecarText(
     targetFile: string,
     text: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       const encoded = new util.TextEncoder().encodeInto(text);
-      await this.writeFileContent(resumeSidecarPath(targetFile), encoded);
+      await this.writeFileContent(this.resumeSidecarPath(targetFile), encoded);
+      return true;
     } catch (e) {
       // 非致命:没有 sidecar,下次从零开始。
       logger.error(TAG, `Failed to persist resume sidecar: ${getErrorMessage(e)}`);
+      return false;
     }
   }
 
   private async deleteResumeSidecar(targetFile: string): Promise<void> {
     try {
-      await unlinkIfExists(resumeSidecarPath(targetFile));
+      await unlinkIfExists(this.resumeSidecarPath(targetFile));
     } catch (e) {
       logger.error(TAG, `Failed to delete resume sidecar: ${getErrorMessage(e)}`);
-    }
-  }
-
-  // 把 sidecar 换成共享内核给出的文本;没给("")就删掉旧的。
-  private async replaceSidecar(targetFile: string, text: string): Promise<void> {
-    if (text) {
-      await this.writeSidecarText(targetFile, text);
-    } else {
-      await this.deleteResumeSidecar(targetFile);
     }
   }
 
@@ -204,6 +174,79 @@ export class DownloadTask {
       logger.error(TAG, `Failed to delete archive: ${getErrorMessage(e)}`);
     }
     await this.deleteResumeSidecar(targetFile);
+  }
+
+  // 因太慢被放弃的线路已下载的部分;它的 sidecar 存在即表示已换过线
+  // (cpp/patch_core/slow_transfer.h)。
+  private heldPath(targetFile: string): string {
+    return `${targetFile}.held`;
+  }
+
+  /** 记下换线并把 partial 挪到一旁;失败返回 false,此时应留在原线路。 */
+  private async holdPartial(targetFile: string): Promise<boolean> {
+    const held = this.heldPath(targetFile);
+    try {
+      // 记录绝不能替原先就在那里的字节背书。
+      await unlinkIfExists(held);
+      // 先写 sidecar:死在两步之间不能丢掉记录,而 rename 之前 partial 仍在
+      // 原处。
+      if (
+        !(await this.writeSidecarText(
+          held,
+          await this.readSidecarText(targetFile),
+        ))
+      ) {
+        return false;
+      }
+      if (fileIo.accessSync(targetFile)) {
+        await fileIo.rename(targetFile, held);
+      }
+    } catch (e) {
+      logger.error(TAG, `Failed to hold partial: ${getErrorMessage(e)}`);
+      return false;
+    }
+    await this.deleteResumeSidecar(targetFile);
+    return true;
+  }
+
+  /**
+   * 这个归档是否已换过线。保留的 partial 若能从 url 续传,先把它放回原处,
+   * 取代另一条线路留下的内容。
+   */
+  private async restoreHeldPartial(
+    targetFile: string,
+    url: string,
+  ): Promise<boolean> {
+    const held = this.heldPath(targetFile);
+    const record = this.resumeSidecarPath(held);
+    if (!fileIo.accessSync(record)) {
+      return false;
+    }
+    try {
+      // 常规清理按修改时间:只要还在下载这个归档,记录就不能过期。
+      fileIo.utimes(record, Date.now());
+    } catch (e) {
+      logger.error(TAG, `Failed to touch ${record}: ${getErrorMessage(e)}`);
+    }
+    if (fileIo.accessSync(held)) {
+      const sidecarText = await this.readSidecarText(held);
+      const plan = JSON.parse(
+        NativePatchCore.resumePlanRequest(
+          sidecarText,
+          url,
+          (await fileIo.stat(held)).size,
+        ),
+      ) as ResumeRequestPlan;
+      if (plan.action !== 'fresh') {
+        // rename 放最后:在那之前保留的两个文件始终完整,sidecar 也绝不会
+        // 描述别的字节。
+        await unlinkIfExists(targetFile);
+        await this.deleteResumeSidecar(targetFile);
+        await this.writeSidecarText(targetFile, sidecarText);
+        await fileIo.rename(held, targetFile);
+      }
+    }
+    return true;
   }
 
   // fileIo.rmdir 本身递归删除整个目录树;文件走 unlink。
@@ -445,12 +488,30 @@ export class DownloadTask {
     this.hash = params.hash;
     // 跨启动断点续传(§11.4):砖机每次启动只有几百毫秒,每个已到手的字节
     // 都必须在进程死亡后仍然算数、单调累积。
-    const outcome = await this.transferArchive(params);
-    if (outcome !== 'done') {
+    const switched = await this.restoreHeldPartial(params.targetFile, params.url);
+    try {
+      await this.downloadFrom(params, switched ? '' : params.slowSwitch);
+    } catch (error) {
+      if (
+        toPushyError(error, ERROR_DOWNLOAD_FAILED).code !== ERROR_DOWNLOAD_SLOW ||
+        (await this.holdPartial(params.targetFile))
+      ) {
+        throw error;
+      }
+      await this.downloadFrom(params, '');
+    }
+    this.downloadPhaseCompleted = true;
+  }
+
+  private async downloadFrom(
+    params: DownloadTaskParams,
+    slowSwitch: string,
+  ): Promise<void> {
+    const outcome = await this.transferArchive(params, true, slowSwitch);
+    if (outcome === 'staleRange') {
       // 416 且本地 partial 与服务端不再匹配:删掉重来,仅此一次。
       await this.deleteArchiveAndSidecar(params.targetFile);
-      await this.replaceSidecar(params.targetFile, outcome.staleRange);
-      const retry = await this.transferArchive(params);
+      const retry = await this.transferArchive(params, false, slowSwitch);
       if (retry !== 'done') {
         throw createPushyError(
           ERROR_DOWNLOAD_FAILED,
@@ -458,12 +519,13 @@ export class DownloadTask {
         );
       }
     }
-    this.downloadPhaseCompleted = true;
   }
 
   private async transferArchive(
     params: DownloadTaskParams,
-  ): Promise<'done' | { staleRange: string }> {
+    allowResume: boolean,
+    slowSwitch: string,
+  ): Promise<'done' | 'staleRange'> {
     const httpRequest = http.createHttp();
     let writer: fileIo.File | null = null;
     let contentLength = 0; // 本次响应体长度(206 时是剩余部分)
@@ -495,7 +557,9 @@ export class DownloadTask {
     }
 
     // 续传状态盘点(共享内核决定):已收齐 / 带 Range 续传 / 从零开始。
-    let sidecarText = await this.readSidecarText(params.targetFile);
+    let sidecarText = allowResume
+      ? await this.readSidecarText(params.targetFile)
+      : '';
     const partialSize = fileIo.accessSync(params.targetFile)
       ? (await fileIo.stat(params.targetFile)).size
       : 0;
@@ -514,18 +578,14 @@ export class DownloadTask {
     if (plan.action === 'resume') {
       resumeOffset = plan.offset ?? 0;
       resumeHeaders = plan.headers ?? {};
-      if (plan.sidecar) {
-        sidecarText = plan.sidecar;
-        await this.writeSidecarText(params.targetFile, sidecarText);
-      }
     } else {
       if (fileIo.accessSync(params.targetFile)) {
         await fileIo.unlink(params.targetFile);
       } else {
         await this.ensureParentDirectory(params.targetFile);
       }
-      sidecarText = plan.sidecar ?? '';
-      await this.replaceSidecar(params.targetFile, sidecarText);
+      await this.deleteResumeSidecar(params.targetFile);
+      sidecarText = '';
     }
 
     // 响应体在状态码判定前一律只进内存缓冲:416/5xx 的错误体若被追加进
@@ -547,7 +607,6 @@ export class DownloadTask {
         lastModifiedHeader,
         sidecarText,
         total,
-        false,
       );
 
     const reportProgress = () => {
@@ -579,7 +638,7 @@ export class DownloadTask {
     };
 
     let freeSpaceReservedUntil = 0;
-    // 太慢时让整次传输失败;finally 里销毁请求,partial 与 sidecar 照旧保留。
+    // 太慢时让整次传输失败;finally 里销毁请求,partial 随后由 holdPartial 保留。
     let slowReject: ((error: Error) => void) | null = null;
     const slowPromise = new Promise<never>((_, reject) => {
       slowReject = reject;
@@ -587,21 +646,13 @@ export class DownloadTask {
     // 可能在没有订阅者时 reject(响应头已到、还在做鉴权 IO):标记为已处理,
     // 后面的 race 仍会抛出它。
     slowPromise.catch(() => {});
-    let givenUp = false;
-    const monitor = new TransferMonitor(
-      // 早先的启动已经为这个归档放弃过一条慢线路:不再放弃第二条。
-      plan.slowSwitched ? '' : params.slowSwitch,
-      () => {
-        givenUp = true;
-        if (slowReject) {
-          slowReject(
-            createPushyError(ERROR_DOWNLOAD_SLOW, `Mirror too slow: ${params.url}`),
-          );
-        }
-      },
-      resumeOffset,
-      plan.action === 'resume' ? plan.total ?? -1 : -1,
-    );
+    const monitor = new TransferMonitor(slowSwitch, () => {
+      if (slowReject) {
+        slowReject(
+          createPushyError(ERROR_DOWNLOAD_SLOW, `Mirror too slow: ${params.url}`),
+        );
+      }
+    });
     let transferred = false;
 
     const enqueueWrite = (data: ArrayBuffer) => {
@@ -843,7 +894,7 @@ export class DownloadTask {
         // 过期的 416、编码过的 range 字节、或 Content-Range 缺失/畸形/
         // 起点不符:追加不可信。按“partial 已过期”处理(删掉、干净地
         // 重来一次),而不是抛错——抛错会保留 partial,之后每次都撞同一堵墙。
-        return { staleRange: decision.sidecar ?? '' };
+        return 'staleRange';
       }
       if (decision.action !== 'write') {
         // 其余非 2xx:partial + sidecar 原样保留——那就是续传状态。
@@ -854,7 +905,6 @@ export class DownloadTask {
       }
       baseOffset = decision.base ?? 0;
       totalAll = decision.total ?? 0;
-      sidecarText = decision.sidecar ?? sidecarText;
       monitor.setArchive(baseOffset, totalAll);
       if (decision.append) {
         writer = await fileIo.open(
@@ -886,7 +936,7 @@ export class DownloadTask {
         await this.writeSidecarText(params.targetFile, sidecarFor(totalAll));
       } else {
         // 编码传输不可续传:偏移会落在编码后的表示上。
-        await this.replaceSidecar(params.targetFile, decision.sidecar ?? '');
+        await this.deleteResumeSidecar(params.targetFile);
       }
 
       // 鉴权通过:回放缓冲,之后的数据直写。
@@ -964,20 +1014,6 @@ export class DownloadTask {
         await closeWriter();
       } catch (closeError) {
         logger.error(TAG, `Failed to close file: ${getErrorMessage(closeError)}`);
-      }
-      if (givenUp && !transferred) {
-        // 下一条线路开始之前记下来:之后的启动不再为这个归档换线。
-        await this.writeSidecarText(
-          params.targetFile,
-          NativePatchCore.resumeSidecar(
-            params.url,
-            '',
-            '',
-            await this.readSidecarText(params.targetFile),
-            0,
-            true,
-          ),
-        );
       }
       httpRequest.off('headersReceive');
       httpRequest.off('dataReceive');
@@ -1169,6 +1205,7 @@ export class DownloadTask {
           );
       }
       await this.promoteStaging(params);
+      await this.deleteArchiveAndSidecar(this.heldPath(params.targetFile));
     } catch (rawError) {
       // 稳定错误码:下载阶段的失败是 DOWNLOAD_FAILED;归档收齐之后的失败
       // (解压/hpatch/资源拷贝含 copiesCrc 校验/完成记录)一律 PATCH_FAILED,

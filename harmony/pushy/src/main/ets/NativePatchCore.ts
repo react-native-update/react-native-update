@@ -213,17 +213,13 @@ interface NativePatchCoreBindings {
     url: string,
     partialSize: number,
   ): string;
-  /**
-   * 要写入的 sidecar 文本:本次响应的验证器,缺失时沿用上一份;total>0 才记。
-   * givenUp:这条线路刚因太慢被放弃,原样保留上一份并记下这件事。
-   */
+  /** 要写入的 sidecar 文本:本次响应的验证器,缺失时沿用上一份;total>0 才记。 */
   resumeSidecar(
     url: string,
     etag: string,
     lastModified: string,
     previousSidecar: string,
     total: number,
-    givenUp: boolean,
   ): string;
 
   /**

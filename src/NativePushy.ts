@@ -89,16 +89,6 @@ export interface Spec extends TurboModule {
    * removes them. Never rejects. Older native modules lack this method.
    */
   getDownloadStats(hash: string): Promise<string>;
-  /**
-   * What earlier downloads left of a version's archives, per strategy, as
-   * JSON text: {"diff"?: {sidecar, size}, "pdiff"?: ..., "full"?: ...} (see
-   * orderMirrors). originHash is the diff's base. Never rejects. Older native
-   * modules lack this method.
-   */
-  getPartialDownloads(options: {
-    hash: string;
-    originHash?: string;
-  }): Promise<string>;
   downloadAndInstallApk(options: {
     url: string;
     target: string;

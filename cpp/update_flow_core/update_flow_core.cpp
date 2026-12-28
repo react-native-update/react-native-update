@@ -1,7 +1,5 @@
 #include "update_flow_core.h"
 
-#include <vector>
-#include <algorithm>
 #include <cmath>
 
 #include "../patch_core/error_codes.h"
@@ -175,72 +173,6 @@ Value DemoteSlowMirror(const Value& urls, const std::string& slowUrl) {
     }
   }
   return ordered;
-}
-
-Value OrderMirrors(const Value& urls, const Value& partial) {
-  bool ok = false;
-  const Value sidecar =
-      flowjson::Parse(partial.Get("sidecar").AsString(), &ok);
-  const auto text = [&](const char* key) {
-    const Value& value = sidecar.Get(key);
-    return value.IsString() ? value.AsString() : std::string();
-  };
-  const std::string slow = text("slow");
-  if (slow.empty()) {
-    return urls;
-  }
-  const std::string owner = text("url");
-  const Value& setbacks = sidecar.Get("setbacks");
-  const auto count = [](const Value& value) {
-    return value.IsNumber() && value.AsNumber() >= 1 ? value.AsNumber() : 0;
-  };
-  // When it is a mirror's turn again; 0 for one without a setback.
-  const auto turn = [&](const std::string& url) {
-    for (const Value& entry : setbacks.elements()) {
-      if (entry.At(0).IsString() && entry.At(0).AsString() == url) {
-        const double unanswered = count(entry.At(1));
-        return count(entry.At(2)) +
-               (unanswered > 0
-                    ? std::exp2(std::fmin(unanswered, kMaxSilenceBackoff))
-                    : 0);
-      }
-    }
-    return 0.0;
-  };
-  bool resumable = true;
-  for (const Value& entry : setbacks.elements()) {
-    if (entry.At(0).IsString() && entry.At(0).AsString() == owner) {
-      resumable = !entry.At(3).Truthy() &&
-                  count(entry.At(1)) < kMaxUnansweredTries;
-    }
-  }
-  bool found = false;
-  Value ownerFirst = Value::Array();
-  ownerFirst.Push(Value::String(owner));
-  for (const Value& url : urls.elements()) {
-    if (url.AsString() == owner) {
-      found = true;
-    } else {
-      ownerFirst.Push(url);
-    }
-  }
-  const Value& size = partial.Get("size");
-  if (found && resumable && size.IsNumber() && size.AsNumber() > 0) {
-    return ownerFirst;
-  }
-  if (setbacks.Size() == 0) {
-    return DemoteSlowMirror(urls, slow);
-  }
-  std::vector<Value> ordered(urls.elements().begin(), urls.elements().end());
-  std::stable_sort(ordered.begin(), ordered.end(),
-                   [&](const Value& a, const Value& b) {
-                     return turn(a.AsString()) < turn(b.AsString());
-                   });
-  Value result = Value::Array();
-  for (Value& url : ordered) {
-    result.Push(std::move(url));
-  }
-  return result;
 }
 
 namespace {

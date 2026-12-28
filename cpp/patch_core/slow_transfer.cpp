@@ -48,7 +48,6 @@ std::string StepJson(const std::string& policy_text,
   }
 
   const double here = on_disk + received;
-  const bool too_much_to_drop = total > 0 ? here * 2 >= total : on_disk > 0;
 
   const double window = Positive(policy.Get("windowMs"), kDefaultWindowMs);
   bool slow = false;
@@ -74,8 +73,8 @@ std::string StepJson(const std::string& policy_text,
       const double min_kbps =
           Positive(policy.Get("minKbps"), kDefaultMinKbps);
       // Bytes * 8 / kbps is milliseconds.
-      slow = bytes <= 0 ||
-             (total > 0 && bytes * 8 / span < min_kbps &&
+      slow = (bytes <= 0 && (total <= 0 || here < total)) ||
+             (total > 0 && bytes > 0 && bytes * 8 / span < min_kbps &&
               (total - here) / bytes * span >
                   total * 8 / min_kbps +
                       Positive(policy.Get("minRemainingMs"),
@@ -84,7 +83,7 @@ std::string StepJson(const std::string& policy_text,
   }
 
   Value state = Value::Object();
-  state.Set("slow", Value::Bool(slow && !too_much_to_drop));
+  state.Set("slow", Value::Bool(slow));
   state.Set("start", Value::Number(start));
   state.Set("last", Value::Number(now));
   state.Set("samples", std::move(samples));

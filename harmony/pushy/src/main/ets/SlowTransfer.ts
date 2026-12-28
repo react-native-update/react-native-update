@@ -31,6 +31,8 @@ export class TransferMonitor {
   private readonly startMs = monotonicNowMs();
   private firstByteMs = -1;
   private received = 0;
+  private onDisk = 0;
+  private total = -1;
   private state = '';
   private slow = false;
   private timer: number | null = null;
@@ -38,10 +40,6 @@ export class TransferMonitor {
   constructor(
     private readonly policy: string,
     private readonly onSlow: () => void,
-    // 本次请求续传的起点与整个归档的大小(-1 表示未知);响应到达后由
-    // setArchive 更正。
-    private onDisk: number = 0,
-    private total: number = -1,
   ) {
     if (policy) {
       this.tick();

@@ -36,13 +36,7 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
    * One transfer against a scripted http request and an in-memory file. The
    * monitor is scripted too: `giveUp` is the shared core's verdict.
    */
-  const transfer = (
-    slowSwitch: string,
-    plan: Record<string, unknown> = { action: 'fresh' },
-    decision: Record<string, unknown> = {}
-  ) => {
-    const sidecars: string[] = [];
-    let monitored: unknown[] = [];
+  const transfer = (slowSwitch: string) => {
     const handlers = new Map<string, (data?: any) => void>();
     const written: number[] = [];
     const recorded: any[] = [];
@@ -86,10 +80,8 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
         received = 0;
         constructor(
           readonly policy: string,
-          onSlow: () => void,
-          ...archive: number[]
+          onSlow: () => void
         ) {
-          monitored = [policy, ...archive];
           giveUp = onSlow;
         }
         setArchive() {}
@@ -102,17 +94,10 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
         }
       },
       NativePatchCore: {
-        resumePlanRequest: () => JSON.stringify(plan),
+        resumePlanRequest: () => '{"action":"fresh"}',
         resumeClassifyResponse: () =>
-          JSON.stringify({
-            action: 'write',
-            total: 100,
-            base: 0,
-            append: false,
-            persistSidecar: true,
-            ...decision,
-          }),
-        resumeSidecar: (...args: unknown[]) => JSON.stringify(args),
+          '{"action":"write","total":100,"base":0,"append":false}',
+        resumeSidecar: () => '',
         planFreeSpaceProbe: () => ({
           probe: false,
           reserve: 0,
@@ -142,13 +127,9 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
     Object.assign(task, {
       onProgressUpdate() {},
       ensureParentDirectory: async () => {},
-      deleteResumeSidecar: async () => {
-        sidecars.push('');
-      },
-      writeSidecarText: async (_file: string, text: string) => {
-        sidecars.push(text);
-      },
-      readSidecarText: async () => sidecars.at(-1) ?? 'old',
+      deleteResumeSidecar: async () => {},
+      writeSidecarText: async () => {},
+      readSidecarText: async () => '',
     });
     const params = Object.assign(new DownloadTaskParams(), {
       url: 'https://a.example.com/x',
@@ -156,14 +137,12 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
       targetFile: '/f',
       slowSwitch,
     });
-    const result = task.transferArchive(params).then(
-      (outcome: unknown) => outcome,
+    const result = task.transferArchive(params, false, slowSwitch).then(
+      () => 'done',
       (error: any) => error.code
     );
     return {
       result,
-      sidecars,
-      monitored: () => monitored,
       written,
       recorded,
       respond: (code: number) => respond(code),
@@ -211,71 +190,6 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
     expect(run.isClosed()).toBe(true);
   });
 
-  test('the give-up is recorded in the sidecar before the next mirror starts', async () => {
-    const run = transfer('{}');
-    await settle();
-    run.respond(200);
-    await settle();
-    run.giveUp();
-    expect(await run.result).toBe('DOWNLOAD_SLOW');
-    const url = 'https://a.example.com/x';
-    // Dropped for the fresh request, written for the response, then kept as
-    // it was with givenUp.
-    const persisted = JSON.stringify([url, '', '', '', 100, false]);
-    expect(run.sidecars).toEqual([
-      '',
-      persisted,
-      JSON.stringify([url, '', '', persisted, 0, true]),
-    ]);
-  });
-
-  test('after an earlier switch no mirror is given up, and the record is kept', async () => {
-    const run = transfer(
-      '{}',
-      { action: 'fresh', slowSwitched: true, sidecar: 'marker' },
-      { sidecar: 'marker2' }
-    );
-    await settle();
-    expect(run.monitored()).toEqual(['', 0, -1]);
-    expect(run.sidecars).toEqual(['marker']);
-    run.respond(200);
-    await settle();
-    expect(JSON.parse(run.sidecars[1])[3]).toBe('marker2');
-    run.end();
-    await run.result;
-  });
-
-  test('a resumed transfer is judged with the bytes on disk; a restart keeps the record', async () => {
-    const run = transfer(
-      '{}',
-      { action: 'resume', offset: 60, total: 100, headers: {} },
-      { action: 'restart', sidecar: 'marker' }
-    );
-    await settle();
-    expect(run.monitored()).toEqual(['{}', 60, 100]);
-    run.respond(416);
-    expect(await run.result).toEqual({ staleRange: 'marker' });
-  });
-
-  test('after a switch a resumed request is recorded before it goes out', async () => {
-    const run = transfer(
-      '{}',
-      {
-        action: 'resume',
-        offset: 60,
-        total: 100,
-        headers: {},
-        slowSwitched: true,
-        sidecar: 'asked',
-      },
-      { action: 'restart', sidecar: 'marker' }
-    );
-    await settle();
-    expect(run.sidecars).toEqual(['asked']);
-    run.respond(416);
-    expect(await run.result).toEqual({ staleRange: 'marker' });
-  });
-
   test('a finished transfer is unaffected', async () => {
     const run = transfer('');
     await settle();
@@ -287,5 +201,219 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
     run.end();
     expect(await run.result).toBe('done');
     expect(run.recorded[0][1].ok).toBe(true);
+  });
+});
+
+describe('harmony DownloadTask keeping what a slow mirror delivered', () => {
+  const A = 'https://a.example.com/x';
+  const B = 'https://b.example.com/x';
+  const sidecarOf = (url: string) => JSON.stringify({ url });
+
+  /**
+   * downloadFile over in-memory files, with scripted transfers. Before
+   * `dieAt`, the n-th change of a file, the process dies: nothing after it
+   * reaches the disk.
+   */
+  const setup = (files: Record<string, string>, dieAt = Infinity) => {
+    let changes = 0;
+    const change = (apply: () => void) => {
+      if (++changes >= dieAt) {
+        throw new Error('dead');
+      }
+      apply();
+    };
+    const unlink = async (path: string) => change(() => delete files[path]);
+    const DownloadTask = evalHarmonyModule('DownloadTask.ts', 'DownloadTask', {
+      HARMONY_BUNDLE_FILE_NAME: 'bundle.harmony.js',
+      DownloadTaskParams,
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+      ERROR_DOWNLOAD_FAILED: 'DOWNLOAD_FAILED',
+      ERROR_DOWNLOAD_SLOW: 'DOWNLOAD_SLOW',
+      createPushyError: (code: string, message: string) =>
+        Object.assign(new Error(message), { code }),
+      toPushyError: (error: any, code: string) =>
+        Object.assign(error, { code: error.code ?? code }),
+      getErrorMessage: String,
+      unlinkIfExists: async (path: string) => {
+        if (path in files) {
+          await unlink(path);
+        }
+      },
+      NativePatchCore: {
+        resumePlanRequest: (sidecar: string, url: string, size: number) =>
+          JSON.stringify({
+            action: size > 0 && sidecar === sidecarOf(url) ? 'resume' : 'fresh',
+          }),
+      },
+      fileIo: {
+        accessSync: (path: string) => path in files,
+        stat: async (path: string) => ({ size: files[path].length }),
+        utimes() {},
+        unlink,
+        rename: async (from: string, to: string) =>
+          change(() => {
+            files[to] = files[from];
+            delete files[from];
+          }),
+      },
+    }) as any;
+    const task = Object.create(DownloadTask.prototype);
+    const policies: string[] = [];
+    let outcomes: string[] = [];
+    Object.assign(task, {
+      readSidecarText: async (file: string) => files[`${file}.resume`] ?? '',
+      writeSidecarText: async (file: string, text: string) => {
+        try {
+          change(() => {
+            files[`${file}.resume`] = text;
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      transferArchive: async (_params: any, _resume: boolean, slow: string) => {
+        policies.push(slow);
+        const outcome = outcomes.shift();
+        if (outcome) {
+          throw Object.assign(new Error(outcome), { code: outcome });
+        }
+        return 'done';
+      },
+    });
+    return {
+      policies,
+      task,
+      download: (url: string, ...results: string[]) => {
+        outcomes = results;
+        const params = Object.assign(new DownloadTaskParams(), {
+          url,
+          hash: 'h',
+          targetFile: 'f',
+          slowSwitch: '{}',
+        });
+        return task.downloadFile(params).then(
+          () => 'done',
+          (error: any) => error.code
+        );
+      },
+    };
+  };
+  const partial = (url: string, bytes: string) => ({
+    f: bytes,
+    'f.resume': sidecarOf(url),
+  });
+  const heldA = { 'f.held': 'AAA', 'f.held.resume': sidecarOf(A) };
+
+  test('moved aside, and put back for the same URL only', async () => {
+    const files: Record<string, string> = partial(A, 'AAA');
+    const { download, policies } = setup(files);
+    expect(await download(A, 'DOWNLOAD_SLOW')).toBe('DOWNLOAD_SLOW');
+    expect(files).toEqual(heldA);
+    Object.assign(files, partial(B, 'B'));
+    // Another mirror, or A under a newly signed URL: nothing is given up, and
+    // the held bytes stay.
+    for (const url of [B, `${A}?sign=2`]) {
+      expect(await download(url, 'DOWNLOAD_FAILED')).toBe('DOWNLOAD_FAILED');
+      expect(files).toEqual({ ...partial(B, 'B'), ...heldA });
+    }
+    expect(await download(A, 'DOWNLOAD_FAILED')).toBe('DOWNLOAD_FAILED');
+    expect(files).toEqual({
+      ...partial(A, 'AAA'),
+      'f.held.resume': sidecarOf(A),
+    });
+    // The record outlives the restore.
+    await download(A);
+    expect(policies).toEqual(['{}', '', '', '', '']);
+  });
+
+  test('a mirror that delivered nothing leaves only the record', async () => {
+    const files: Record<string, string> = {};
+    const { download, policies } = setup(files);
+    await download(A, 'DOWNLOAD_SLOW');
+    expect(files).toEqual({ 'f.held.resume': '' });
+    await download(A);
+    expect(policies).toEqual(['{}', '']);
+  });
+
+  test('without a switch no file appears', async () => {
+    for (const outcome of ['', 'DOWNLOAD_FAILED']) {
+      const files: Record<string, string> = partial(A, 'AAA');
+      await setup(files).download(A, outcome);
+      expect(files).toEqual(partial(A, 'AAA'));
+    }
+  });
+
+  test('dying anywhere in the move loses neither the bytes nor, once written, the record', async () => {
+    for (let dieAt = 1; dieAt <= 3; dieAt++) {
+      const files: Record<string, string> = partial(A, 'AAA');
+      await setup(files, dieAt).download(A, 'DOWNLOAD_SLOW');
+      expect('f.held.resume' in files).toBe(dieAt > 1);
+      const { download, policies } = setup(files);
+      await download(A, 'DOWNLOAD_FAILED');
+      expect(files).toMatchObject(partial(A, 'AAA'));
+      expect(policies).toEqual([dieAt > 1 ? '' : '{}']);
+    }
+  });
+
+  test('dying anywhere in the restore: done again next time, bytes never mixed', async () => {
+    for (let dieAt = 1; dieAt <= 5; dieAt++) {
+      for (const next of [A, B]) {
+        const files: Record<string, string> = { ...partial(B, 'B'), ...heldA };
+        await setup(files, dieAt).download(A, 'DOWNLOAD_FAILED');
+        await setup(files).download(next, 'DOWNLOAD_FAILED');
+        if (next === A) {
+          expect(files).toMatchObject(partial(A, 'AAA'));
+        } else if (files.f && files['f.resume']) {
+          expect(files['f.resume']).toBe(sidecarOf(files.f === 'B' ? B : A));
+        }
+      }
+    }
+  });
+
+  test('when nothing can be moved the download stays with its mirror', async () => {
+    // 1: the record cannot be written, 2: the rename fails.
+    for (const dieAt of [1, 2]) {
+      const files: Record<string, string> = partial(A, 'AAA');
+      const { download, policies } = setup(files, dieAt);
+      expect(await download(A, 'DOWNLOAD_SLOW')).toBe('done');
+      expect(policies).toEqual(['{}', '']);
+      expect(files).toMatchObject(partial(A, 'AAA'));
+    }
+  });
+
+  test('the record never vouches for bytes left there earlier', async () => {
+    // 1: they cannot be deleted, 2: the record not written, 3: no rename.
+    for (const dieAt of [1, 2, 3, Infinity]) {
+      const files: Record<string, string> = {
+        ...partial(A, 'AAA'),
+        'f.held': 'stray',
+      };
+      await setup(files, dieAt).download(A, 'DOWNLOAD_SLOW');
+      await setup(files).download(A, 'DOWNLOAD_FAILED');
+      expect(files).toMatchObject(partial(A, 'AAA'));
+    }
+  });
+
+  test('an install drops the held files, a failed one keeps them', async () => {
+    for (const fails of [false, true]) {
+      const files: Record<string, string> = { ...heldA };
+      const { task } = setup(files);
+      Object.assign(task, {
+        doFullPatch: async () => {
+          if (fails) {
+            throw new Error('unzip');
+          }
+        },
+        promoteStaging: async () => {},
+        removeDirectory: async () => {},
+      });
+      const params = Object.assign(new DownloadTaskParams(), {
+        hash: 'h',
+        targetFile: 'f',
+      });
+      await task.execute(params).catch(() => {});
+      expect(files).toEqual(fails ? heldA : {});
+    }
   });
 });

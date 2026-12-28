@@ -138,38 +138,85 @@ class DownloadTask implements Runnable {
         }
     }
 
-    private static void writeSidecarText(File sidecar, String text) {
+    private static boolean writeSidecarText(File sidecar, String text) {
         try {
             UpdateFileUtils.ensureParentDirectory(sidecar);
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(sidecar)) {
                 out.write(text.getBytes(StandardCharsets.UTF_8));
             }
+            return true;
         } catch (Throwable e) {
             // Non-fatal: without a sidecar the next attempt starts from zero.
             Log.w(Texts.LOG_TAG, "Failed to persist resume sidecar: " + e);
+            return false;
         }
     }
 
-    // Writes the sidecar a ResumePlan result asks for in place of the old one,
-    // or drops the old one when it asks for none ("").
-    private static void replaceSidecar(File archive, String text) {
-        if (text.isEmpty()) {
-            deleteResumeSidecar(archive);
-        } else {
-            writeSidecarText(resumeSidecarFile(archive), text);
-        }
+    // What a mirror given up as too slow had delivered; its sidecar's
+    // existence records the switch (cpp/patch_core/slow_transfer.h).
+    private static File heldArchiveFile(File archive) {
+        return new File(archive.getPath() + ".held");
     }
 
     /**
-     * What earlier downloads left of an archive, for the order of its mirrors
-     * (flowcore::OrderMirrors); null when there is no sidecar.
+     * Records the switch away from a slow mirror and moves its partial aside.
+     * False when that failed and the download should stay where it is.
      */
-    @Nullable
-    static JSONObject partialDownload(File archive) throws org.json.JSONException {
-        String sidecar = readSidecarText(resumeSidecarFile(archive));
-        return sidecar.isEmpty() ? null : new JSONObject()
-            .put("sidecar", sidecar)
-            .put("size", archive.isFile() ? archive.length() : 0);
+    static boolean holdPartial(File archive) {
+        File held = heldArchiveFile(archive);
+        File sidecar = resumeSidecarFile(archive);
+        // The record must never vouch for bytes that were there before.
+        if (held.exists() && !held.delete()) {
+            return false;
+        }
+        // The sidecar first: dying in between must not lose the record, and
+        // until the rename the partial is still in place.
+        if (!writeSidecarText(resumeSidecarFile(held), readSidecarText(sidecar))) {
+            return false;
+        }
+        if (archive.exists() && !archive.renameTo(held)) {
+            return false;
+        }
+        deleteResumeSidecar(archive);
+        return true;
+    }
+
+    /**
+     * Whether a mirror was given up for this archive before. If its partial
+     * can be continued from url it is first put back, in place of what
+     * another mirror left.
+     */
+    static boolean restoreHeldPartial(File archive, String url) throws IOException {
+        File held = heldArchiveFile(archive);
+        File record = resumeSidecarFile(held);
+        if (!record.exists()) {
+            return false;
+        }
+        // The regular cleanup goes by age; the record has to outlive every
+        // attempt at this archive.
+        record.setLastModified(System.currentTimeMillis());
+        if (held.isFile()) {
+            String sidecarText = readSidecarText(record);
+            String action = resumeDecision(
+                ResumePlan.planRequest(sidecarText, url, held.length())).optString("action");
+            if (!"fresh".equals(action)) {
+                // The rename comes last: until then the held files stay
+                // complete, and a sidecar never describes other bytes.
+                discardPartial(archive);
+                writeSidecarText(resumeSidecarFile(archive), sidecarText);
+                if (!held.renameTo(archive)) {
+                    Log.w(Texts.LOG_TAG, "Failed to restore " + held);
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Drops the record of a switch and what was held; the archive is installed. */
+    static void deleteHeldPartial(File archive) {
+        File held = heldArchiveFile(archive);
+        held.delete();
+        deleteResumeSidecar(held);
     }
 
     // A ResumePlan result; null from the native core means memory ran out.
@@ -186,11 +233,23 @@ class DownloadTask implements Runnable {
 
     private void downloadFile() throws IOException {
         this.hash = params.hash;
+        UpdateFileUtils.ensureParentDirectory(params.targetFile);
+        boolean switched = restoreHeldPartial(params.targetFile, params.url);
+        try {
+            downloadFile(switched ? null : params.slowSwitch);
+        } catch (SlowDownloadException e) {
+            if (holdPartial(params.targetFile)) {
+                throw e;
+            }
+            downloadFile(null);
+        }
+    }
+
+    private void downloadFile(@Nullable String slowSwitch) throws IOException {
         streamedArchiveSha256 = null;
         String url = params.url;
         File writePath = params.targetFile;
         File sidecar = resumeSidecarFile(writePath);
-        UpdateFileUtils.ensureParentDirectory(writePath);
 
         // Cross-launch resume (NATIVE_CHECKUPDATE_DESIGN §11.4): a brick gets
         // a few hundred milliseconds per launch plus a bounded crash-rescue
@@ -213,28 +272,18 @@ class DownloadTask implements Runnable {
         if ("resume".equals(action)) {
             resumeOffset = plan.optLong("offset");
             headers = plan.optJSONObject("headers");
-            if (plan.has("sidecar")) {
-                sidecarText = plan.optString("sidecar");
-                writeSidecarText(sidecar, sidecarText);
-            }
         } else {
             discardPartial(writePath);
-            sidecarText = plan.optString("sidecar");
-            replaceSidecar(writePath, sidecarText);
+            sidecarText = "";
         }
-        // An earlier launch already gave up a slow mirror for this archive.
-        String slowSwitch = plan.optBoolean("slowSwitched") ? null : params.slowSwitch;
 
-        String restart = transferArchive(
-            url, writePath, sidecar, sidecarText, resumeOffset, plan.optLong("total"), headers,
-            slowSwitch);
-        if (restart != null) {
+        if (!transferArchive(
+            url, writePath, sidecar, sidecarText, resumeOffset, headers, slowSwitch)) {
             // The partial no longer matches what the server serves (a stale
             // 416, an untrusted range response): drop it and retry once from
             // zero.
             discardPartial(writePath);
-            replaceSidecar(writePath, restart);
-            if (transferArchive(url, writePath, sidecar, restart, 0, 0, null, slowSwitch) != null) {
+            if (!transferArchive(url, writePath, sidecar, "", 0, null, slowSwitch)) {
                 throw new IOException("Server rejected the download range for " + url);
             }
         }
@@ -251,14 +300,13 @@ class DownloadTask implements Runnable {
 
     /**
      * One HTTP transfer, appending from resumeOffset when the server honours
-     * the range. Returns null when done, and a sidecar text ("" for none) when
-     * the partial must be discarded and the download retried from zero with it
-     * (ResumePlan's "restart"); throws on every other failure.
+     * the range. Returns false only when the partial must be discarded and the
+     * download retried from zero (ResumePlan's "restart"); throws on every
+     * other failure.
      */
-    @Nullable
-    private String transferArchive(
+    private boolean transferArchive(
         String url, File writePath, File sidecar, String sidecarText, long resumeOffset,
-        long resumeTotal, JSONObject resumeHeaders, String slowSwitch
+        JSONObject resumeHeaders, @Nullable String slowSwitch
     ) throws IOException {
         Request.Builder builder = new Request.Builder().url(url);
         if (resumeHeaders != null) {
@@ -277,8 +325,7 @@ class DownloadTask implements Runnable {
         // Registered so an orchestrated phase timeout can cancel it
         // (CODE_AUDIT 2.12); cleared once the transfer is over.
         params.attachCall(call);
-        TransferMonitor monitor = TransferMonitor.start(
-            slowSwitch, resumeOffset, resumeTotal, call::cancel);
+        TransferMonitor monitor = TransferMonitor.start(slowSwitch, call::cancel);
         boolean transferred = false;
         try (Response response = call.execute()) {
             HttpClients.rejectProtocolDowngrade(url, response);
@@ -301,10 +348,10 @@ class DownloadTask implements Runnable {
                 // The partial is actually the complete file.
                 long total = decision.optLong("total");
                 postProgress(total, total);
-                return null;
+                return true;
             }
             if ("restart".equals(action)) {
-                return decision.optString("sidecar");
+                return false;
             }
             if (!"write".equals(action)) {
                 // The partial and its sidecar stay: that is the resume state.
@@ -330,16 +377,15 @@ class DownloadTask implements Runnable {
                 // writes must never leave a sidecar describing stale bytes).
                 discardPartial(writePath);
             }
-            sidecarText = decision.optString("sidecar", sidecarText);
             String etag = response.header("ETag");
             String lastModified = response.header("Last-Modified");
             if (decision.optBoolean("persistSidecar")) {
                 // Persist before streaming so a mid-stream crash can resume.
                 writeSidecarText(sidecar,
-                    ResumePlan.sidecar(url, etag, lastModified, sidecarText, totalAll, false));
+                    ResumePlan.sidecar(url, etag, lastModified, sidecarText, totalAll));
             } else {
                 // No resume across an encoded transfer.
-                replaceSidecar(writePath, decision.optString("sidecar"));
+                deleteResumeSidecar(writePath);
             }
 
             long bytesRead;
@@ -423,7 +469,7 @@ class DownloadTask implements Runnable {
                 // dying between download end and unzip would otherwise
                 // download the whole archive again.
                 writeSidecarText(sidecar, ResumePlan.sidecar(
-                    url, etag, lastModified, sidecarText, writePath.length(), false));
+                    url, etag, lastModified, sidecarText, writePath.length()));
             }
             streamedArchiveSha256 = UpdateFileUtils.toHex(digest.digest());
             // Final progress event, skipped when the loop already posted this
@@ -435,14 +481,7 @@ class DownloadTask implements Runnable {
         } catch (IOException e) {
             monitor.close();
             // The partial and its sidecar stay, as for any transport failure.
-            if (!monitor.isSlow()) {
-                throw e;
-            }
-            // Recorded before the next mirror starts, so that no later launch
-            // gives up another one for this archive.
-            writeSidecarText(sidecar, ResumePlan.sidecar(
-                url, null, null, readSidecarText(sidecar), 0, true));
-            throw new SlowDownloadException(url, e);
+            throw monitor.isSlow() ? new SlowDownloadException(url, e) : e;
         } finally {
             monitor.close();
             params.attachCall(null);
@@ -450,7 +489,7 @@ class DownloadTask implements Runnable {
                 DownloadStats.record(hash, monitor, url, transferred);
             }
         }
-        return null;
+        return true;
     }
 
     private void copyBundledAssetToFile(String assetName, File destination) throws IOException {
@@ -531,6 +570,7 @@ class DownloadTask implements Runnable {
         }
 
         deleteConsumedArchive();
+        deleteHeldPartial(params.targetFile);
     }
 
     private String archiveSha256() throws IOException {
@@ -613,6 +653,7 @@ class DownloadTask implements Runnable {
 
         bundledResourceCopier.copyFromResource(work, copies);
         deleteConsumedArchive();
+        deleteHeldPartial(params.targetFile);
     }
 
     private void doPatchFromPpk() throws IOException {
@@ -630,6 +671,7 @@ class DownloadTask implements Runnable {
             false
         );
         deleteConsumedArchive();
+        deleteHeldPartial(params.targetFile);
     }
 
     // Dot-named, so the selection under the versions root never picks it.

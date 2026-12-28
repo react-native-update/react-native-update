@@ -49,36 +49,82 @@ static void RCTPushyDeleteResumeSidecar(NSString *savePath) {
                                                error:nil];
 }
 
-static void RCTPushyWriteSidecarText(NSString *savePath, const std::string &text) {
-    // Non-fatal on failure: without a sidecar the next attempt starts from
-    // zero.
-    [[NSData dataWithBytes:text.data() length:text.size()]
-        writeToFile:RCTPushyResumeSidecarPath(savePath) atomically:YES];
-}
-
-// Writes the sidecar a pushy::resume result asks for in place of the old one,
-// or drops the old one when it asks for none; returns its text.
-static NSString *RCTPushyReplaceSidecar(NSString *savePath, NSDictionary *decision) {
-    NSString *text = decision[@"sidecar"] ?: @"";
-    if (text.length > 0) {
-        RCTPushyWriteSidecarText(savePath, RCTPushyStd(text));
-    } else {
-        RCTPushyDeleteResumeSidecar(savePath);
-    }
-    return text;
-}
-
-NSDictionary *RCTPushyPartialDownload(NSString *savePath) {
-    NSString *sidecar = RCTPushyReadSidecarText(savePath);
-    return sidecar.length == 0 ? nil : @{
-        @"sidecar": sidecar,
-        @"size": @(MAX(0LL, RCTPushyFileSize(savePath))),
-    };
-}
-
 void RCTPushyDiscardArchive(NSString *path) {
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
     RCTPushyDeleteResumeSidecar(path);
+}
+
+static BOOL RCTPushyWriteSidecarText(NSString *savePath, NSString *text) {
+    return [text writeToFile:RCTPushyResumeSidecarPath(savePath)
+                  atomically:YES
+                    encoding:NSUTF8StringEncoding
+                       error:nil];
+}
+
+// What a mirror given up as too slow had delivered; its sidecar's existence
+// records the switch (cpp/patch_core/slow_transfer.h).
+static NSString *RCTPushyHeldPath(NSString *savePath) {
+    return [savePath stringByAppendingString:@".held"];
+}
+
+static BOOL RCTPushyRename(NSString *from, NSString *to) {
+    return rename(from.fileSystemRepresentation, to.fileSystemRepresentation) == 0;
+}
+
+// Records the switch away from a slow mirror and moves its partial aside. NO
+// when that failed and the download should stay where it is.
+static BOOL RCTPushyHoldPartial(NSString *savePath) {
+    NSString *held = RCTPushyHeldPath(savePath);
+    // The record must never vouch for bytes that were there before.
+    if (RCTPushyFileSize(held) >= 0
+        && ![[NSFileManager defaultManager] removeItemAtPath:held error:nil]) {
+        return NO;
+    }
+    // The sidecar first: dying in between must not lose the record, and until
+    // the rename the partial is still in place.
+    if (!RCTPushyWriteSidecarText(held, RCTPushyReadSidecarText(savePath))) {
+        return NO;
+    }
+    if (RCTPushyFileSize(savePath) >= 0 && !RCTPushyRename(savePath, held)) {
+        return NO;
+    }
+    RCTPushyDeleteResumeSidecar(savePath);
+    return YES;
+}
+
+// Whether a mirror was given up for this archive before. If its partial can
+// be continued from url it is first put back, in place of what another mirror
+// left.
+static BOOL RCTPushyRestoreHeldPartial(NSString *savePath, NSString *url) {
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSString *held = RCTPushyHeldPath(savePath);
+    NSString *record = RCTPushyResumeSidecarPath(held);
+    if (![files fileExistsAtPath:record]) {
+        return NO;
+    }
+    // The regular cleanup goes by age; the record has to outlive every
+    // attempt at this archive.
+    [files setAttributes:@{NSFileModificationDate: [NSDate date]}
+            ofItemAtPath:record
+                   error:nil];
+    const long long heldSize = RCTPushyFileSize(held);
+    if (heldSize >= 0) {
+        NSString *sidecarText = RCTPushyReadSidecarText(held);
+        NSDictionary *plan = RCTPushyResumeDecision(pushy::resume::PlanRequestJson(
+            RCTPushyStd(sidecarText), RCTPushyStd(url), heldSize));
+        if (plan != nil && ![plan[@"action"] isEqualToString:@"fresh"]) {
+            // The rename comes last: until then the held files stay complete,
+            // and a sidecar never describes other bytes.
+            RCTPushyDiscardArchive(savePath);
+            RCTPushyWriteSidecarText(savePath, sidecarText);
+            RCTPushyRename(held, savePath);
+        }
+    }
+    return YES;
+}
+
+void RCTPushyDeleteHeldPartial(NSString *path) {
+    RCTPushyDiscardArchive(RCTPushyHeldPath(path));
 }
 
 BOOL RCTPushyIsHttpsDowngrade(NSURL *from, NSURL *to) {
@@ -204,19 +250,16 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
         return;
     }
 
+    if (RCTPushyRestoreHeldPartial(self.savePath, self.urlString)) {
+        self.slowSwitch = @"";
+    }
     // What to request is the shared core's decision (pushy::resume).
-    NSString *sidecarText = RCTPushyReadSidecarText(self.savePath);
+    NSString *sidecarText = self.retriedFromZero ? @"" : RCTPushyReadSidecarText(self.savePath);
     long long partialSize = RCTPushyFileSize(self.savePath);
     NSDictionary *plan = RCTPushyResumeDecision(pushy::resume::PlanRequestJson(
         RCTPushyStd(sidecarText), RCTPushyStd(self.urlString), MAX(0LL, partialSize)));
     NSString *action = plan[@"action"];
     self.resumeOffset = 0;
-    self.baseOffset = 0;
-    self.expectedTotal = 0;
-    if ([plan[@"slowSwitched"] boolValue]) {
-        // An earlier launch already gave up a slow mirror for this archive.
-        self.slowSwitch = @"";
-    }
     if ([action isEqualToString:@"complete"]) {
         // Fully received in a previous attempt (the process died between
         // download end and unzip): nothing left to transfer.
@@ -230,13 +273,7 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     if ([action isEqualToString:@"resume"]) {
         self.resumeOffset = [plan[@"offset"] longLongValue];
-        // Until the response settles them.
-        self.baseOffset = self.resumeOffset;
-        self.expectedTotal = [plan[@"total"] longLongValue];
-        self.sidecarText = plan[@"sidecar"] ?: sidecarText;
-        if (plan[@"sidecar"] != nil) {
-            RCTPushyWriteSidecarText(self.savePath, RCTPushyStd(self.sidecarText));
-        }
+        self.sidecarText = sidecarText;
         // Range, Accept-Encoding: identity and If-Range. Fresh downloads send
         // none of them and keep the system's transparent gzip handling.
         NSDictionary *headers = plan[@"headers"];
@@ -244,8 +281,8 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
             [request setValue:headers[name] forHTTPHeaderField:name];
         }
     } else {
+        self.sidecarText = @"";
         RCTPushyDiscardArchive(self.savePath);
-        self.sidecarText = RCTPushyReplaceSidecar(self.savePath, plan);
     }
 
     NSURLSessionConfiguration *sessionConfig = [NSURLSessionConfiguration defaultSessionConfiguration];
@@ -307,7 +344,6 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
             [NSString stringWithFormat:@"mirror too slow: %@", self.urlString],
         RCTPushyErrorCodeKey: @(pushy::error_codes::kDownloadSlow),
     }];
-    // The partial and its sidecar stay, as for any transport failure.
     [task cancel];
 }
 
@@ -354,9 +390,13 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
 
 - (void)writeSidecarWithTotal:(long long)total
 {
-    RCTPushyWriteSidecarText(self.savePath, pushy::resume::SidecarJson(
+    std::string json = pushy::resume::SidecarJson(
         RCTPushyStd(self.urlString), RCTPushyStd(self.responseEtag),
-        RCTPushyStd(self.responseLastModified), RCTPushyStd(self.sidecarText), total));
+        RCTPushyStd(self.responseLastModified), RCTPushyStd(self.sidecarText), total);
+    NSData *data = [NSData dataWithBytes:json.data() length:json.size()];
+    // Non-fatal on failure: without a sidecar the next attempt starts from
+    // zero.
+    [data writeToFile:RCTPushyResumeSidecarPath(self.savePath) atomically:YES];
 }
 
 - (void)closeFileHandle
@@ -375,17 +415,22 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
     if (self.finished) {
         return;
     }
+    [self closeFileHandle];
+    if (self.givenUp && !RCTPushyHoldPartial(self.savePath)) {
+        // Not without keeping what is here: go on with this mirror.
+        [self endTransfer:NO];
+        self.slowSwitch = @"";
+        self.givenUp = NO;
+        self.fileError = nil;
+        self.retriedFromZero = NO;
+        [self resetTransfer];
+        [self startTransfer];
+        return;
+    }
     self.finished = YES;
 
-    [self closeFileHandle];
     if (self.discardPartial) {
         RCTPushyDiscardArchive(self.savePath);
-    } else if (self.givenUp) {
-        // Recorded before the next mirror starts, so that no later launch
-        // gives up another one for this archive.
-        RCTPushyWriteSidecarText(self.savePath, pushy::resume::SidecarJson(
-            RCTPushyStd(self.urlString), "", "",
-            RCTPushyStd(RCTPushyReadSidecarText(self.savePath)), 0, true));
     }
 
     [self endTransfer:error == nil];
@@ -414,10 +459,20 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
 // Drops the untrusted partial and reissues the whole request from zero, at
 // most once per download (the stale-partial 416 case). Delegate callbacks
 // from the superseded session are ignored via the session-identity guards.
-- (void)restartFromZero:(NSDictionary *)decision
+- (void)restartFromZero
 {
     [self endTransfer:NO];
     self.retriedFromZero = YES;
+    [self closeFileHandle];
+    RCTPushyDiscardArchive(self.savePath);
+    [self resetTransfer];
+    [self startTransfer];
+}
+
+// Forgets the request that is over, so that startTransfer can issue another.
+- (void)resetTransfer
+{
+    self.sidecarText = @"";
     self.resumeOffset = 0;
     self.baseOffset = 0;
     self.receivedBytes = 0;
@@ -426,12 +481,8 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
     self.encodedBody = NO;
     self.lastReportedPercentage = 0;
     self.lastReportedBytes = 0;
-    [self closeFileHandle];
-    RCTPushyDiscardArchive(self.savePath);
-    RCTPushyReplaceSidecar(self.savePath, decision);
     [self.session finishTasksAndInvalidate];
     self.session = nil;
-    [self startTransfer];
 }
 
 #pragma mark - session delegate
@@ -506,7 +557,7 @@ didReceiveResponse:(NSURLResponse *)response
         // and hit the same wall on every attempt.
         completionHandler(NSURLSessionResponseCancel);
         if (!self.retriedFromZero) {
-            [self restartFromZero:decision];
+            [self restartFromZero];
         } else {
             [self failWithDescription:@"server rejected the download range" code:statusCode];
             [self completeWithError:self.fileError];
@@ -524,7 +575,6 @@ didReceiveResponse:(NSURLResponse *)response
     }
 
     BOOL append = [decision[@"append"] boolValue];
-    self.sidecarText = decision[@"sidecar"] ?: self.sidecarText;
     // NSURLSession delivers decoded bytes for an encoded body: the core then
     // reports total 0 (the encoded lengths say nothing about the file).
     self.encodedBody = [decision[@"encoded"] boolValue];
@@ -594,7 +644,7 @@ didReceiveResponse:(NSURLResponse *)response
     if (![decision[@"persistSidecar"] boolValue]) {
         // No resume across an encoded transfer: on-disk bytes are decoded,
         // Range offsets would address the encoded representation.
-        RCTPushyReplaceSidecar(self.savePath, decision);
+        RCTPushyDeleteResumeSidecar(self.savePath);
     } else {
         // Persist before streaming so a mid-stream crash can resume.
         [self writeSidecarWithTotal:self.expectedTotal];

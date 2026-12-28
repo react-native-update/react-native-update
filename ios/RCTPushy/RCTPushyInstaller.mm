@@ -333,25 +333,6 @@ static void PushyRecordTransfer(NSString *hash, NSDictionary *transfer) {
     }
 }
 
-static NSString *PushyArchivePath(NSString *hash, PushyType type) {
-    return [[RCTPushy downloadDir] stringByAppendingPathComponent:
-        [hash stringByAppendingString:PushyArchiveExtension(type)]];
-}
-
-PUSHY_HIDDEN NSDictionary *PushyPartialDownloads(NSString *hash) {
-    if (!PushyIsSafePathComponent(hash)) {
-        return @{};
-    }
-    NSMutableDictionary *partials = [NSMutableDictionary dictionary];
-    partials[@"diff"] =
-        RCTPushyPartialDownload(PushyArchivePath(hash, PushyTypePatchFromPpk));
-    partials[@"pdiff"] =
-        RCTPushyPartialDownload(PushyArchivePath(hash, PushyTypePatchFromPackage));
-    partials[@"full"] =
-        RCTPushyPartialDownload(PushyArchivePath(hash, PushyTypeFullDownload));
-    return partials;
-}
-
 PUSHY_HIDDEN NSString *PushyTakeTransfers(NSString *hash) {
     NSMutableArray<NSDictionary *> *taken = [NSMutableArray array];
     NSMutableArray<NSArray *> *transfers = PushyTransfers();
@@ -497,7 +478,8 @@ static BOOL PushyEnsureDirectoryExists(NSString *path) {
         [self fetch:type options:options progress:progress callback:callback];
     };
 
-    NSString *zipFilePath = PushyArchivePath(hash, type);
+    NSString *zipFilePath = [dir stringByAppendingPathComponent:
+        [hash stringByAppendingString:PushyArchiveExtension(type)]];
     // SHA-256 of the downloaded archive for the completion record. Written and
     // read on the serial file queue only: taken before the unzip consumes the
     // file, consumed by the completion block after it.
@@ -521,6 +503,8 @@ static BOOL PushyEnsureDirectoryExists(NSString *path) {
             }
             if (finalError != nil) {
                 [[NSFileManager defaultManager] removeItemAtPath:PushyStagingDir(hash) error:nil];
+            } else {
+                RCTPushyDeleteHeldPartial(zipFilePath);
             }
             PushyFinishDownload(hash, finalError);
         });

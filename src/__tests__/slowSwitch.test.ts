@@ -61,15 +61,12 @@ const setup = async (
     native = 1,
     head = (url: string) => ({ status: 200, url }),
     stats,
-    partials,
     options = {},
   }: {
     native?: number;
     /** How a mirror answers its HEAD probe. */
     head?: (url: string) => { status: number; url: string };
     stats?: unknown;
-    /** What earlier launches left on disk (getPartialDownloads). */
-    partials?: unknown;
     options?: Record<string, unknown>;
   } = {}
 ) => {
@@ -106,9 +103,6 @@ const setup = async (
       ...(stats === undefined
         ? {}
         : { getDownloadStats: mock(async () => stats) }),
-      ...(partials === undefined
-        ? {}
-        : { getPartialDownloads: mock(async () => partials) }),
     },
   });
   const events: { type: string; data: any }[] = [];
@@ -215,70 +209,6 @@ describe('a native module that can give up a slow mirror', () => {
     await client.downloadUpdate(update({ slowSwitch }));
     expect(heads()).toEqual([]);
     expect(JSON.parse(String(calls[0][2]))).toEqual(slowSwitch);
-  });
-});
-
-describe('partials of earlier launches', () => {
-  const partial = (url: string, rest = {}, size = 10) => ({
-    sidecar: JSON.stringify({ url, ...rest }),
-    size,
-  });
-
-  test('after a switch the mirror that owns the partial goes first, per strategy', async () => {
-    const { client, calls } = await setup([unapplied, undefined], {
-      partials: JSON.stringify({
-        diff: partial(`${B}/d`, { slow: `${A}/d` }),
-        full: partial(`${C}/f`, { slow: `${A}/f` }),
-      }),
-    });
-    await client.downloadUpdate(update({ paths: [A, B, C] }));
-    expect(calls).toEqual([
-      ['diff', `${B}/d`, '{}'],
-      ['full', `${C}/f`, '{}'],
-    ]);
-  });
-
-  test('a mirror found slow just now still continues the partial it owns', async () => {
-    const { client, calls } = await setup([slow, unapplied, undefined], {
-      partials: JSON.stringify({
-        full: partial(`${A}/f`, { slow: `${B}/f` }),
-      }),
-    });
-    await client.downloadUpdate(update());
-    expect(calls.map(([, url]) => url)).toEqual([`${A}/d`, `${B}/d`, `${A}/f`]);
-  });
-
-  test('no switch, a mirror gone from the list, garbage, or no method: server order', async () => {
-    for (const partials of [
-      JSON.stringify({ diff: partial(`${B}/d`) }),
-      JSON.stringify({
-        diff: partial('https://gone.example.com/d', {
-          slow: 'https://gone.example.com/d',
-        }),
-      }),
-      'garbage',
-      'null',
-      JSON.stringify({ diff: { sidecar: '{', size: 10 } }),
-      undefined,
-    ]) {
-      const { client, calls } = await setup([undefined], { partials });
-      await client.downloadUpdate(update());
-      expect(calls).toEqual([['diff', `${A}/d`, '{}']]);
-    }
-  });
-
-  test('switching off: the owner is probed first only after a switch', async () => {
-    for (const [rest, first] of [
-      [{ slow: `${A}/d` }, B],
-      [{}, A],
-    ] as const) {
-      const { client, calls, heads } = await setup([undefined], {
-        partials: JSON.stringify({ diff: partial(`${B}/d`, rest) }),
-      });
-      await client.downloadUpdate(update({ slowSwitch: { enabled: false } }));
-      expect(heads().map(({ url }) => url)).toEqual([`${first}/d`]);
-      expect(calls).toEqual([['diff', `${first}/d`, undefined]]);
-    }
   });
 });
 
@@ -570,14 +500,13 @@ describe('harmony TransferMonitor', () => {
       return JSON.stringify({ slow: args[2] > 4000 });
     });
     const onSlow = mock(() => {});
-    const monitor = new TransferMonitor('{}', onSlow, 7);
+    const monitor = new TransferMonitor('{}', onSlow);
     for (let i = 0; i < 12; i++) {
       advance(500);
     }
     expect(onSlow).toHaveBeenCalledTimes(1);
     expect(timers.size).toBe(0);
-    expect(seen[0].slice(1)).toEqual(['', 0, 7, 0, -1]);
-    monitor.setArchive(5, 0);
+    expect(seen[0].slice(1)).toEqual(['', 0, 0, 0, -1]);
     expect(monitor.finish('u', false)).toEqual({
       url: 'u',
       bytes: 0,

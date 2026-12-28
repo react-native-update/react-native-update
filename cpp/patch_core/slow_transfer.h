@@ -13,8 +13,23 @@
 // Who may be interrupted is decided elsewhere: the round engine and
 // src/clientDownload.ts hand a policy to a download only when another mirror
 // is left and this update has not switched for slowness yet, and a downloader
-// ignores it once the archive's sidecar records a switch from an earlier
-// launch (resume_plan.h). Without a policy a download is never interrupted.
+// ignores it once a mirror was given up for the archive in an earlier launch.
+// Without a policy a download is never interrupted.
+//
+// What the abandoned mirror delivered is kept, by the same steps in all three
+// downloaders (DownloadTask.java, RCTPushyDownloader.mm, DownloadTask.ts):
+//  - A stray <archive>.held is deleted, the sidecar is written to
+//    <archive>.held.resume, then <archive> is renamed to <archive>.held. If
+//    any of it fails the download goes on with the same mirror instead.
+//  - From then on the existence of <archive>.held.resume means "switched
+//    once": no mirror is given up for this archive again, whatever its URL.
+//  - A request the held sidecar vouches for (resume_plan.h: the same URL)
+//    first puts the held bytes back in place of the other mirror's. So the
+//    next launch, which starts with the server's first mirror again,
+//    continues as if there had been no switch.
+//  - Both files go when the archive is installed, or with the regular cleanup
+//    of the download directory.
+// Without a switch neither file ever exists.
 // Keep the core internal to whichever binary links it (see podspec Core).
 #pragma GCC visibility push(hidden)
 
@@ -57,9 +72,6 @@ constexpr double kMaxTickGapMs = 3000;
 //    minRemainingMs longer than the whole archive from zero at minKbps. A
 //    window without a single byte always counts; with an unknown total,
 //    where there is no such estimate, nothing else does.
-// But never once half the archive is here, silence included: the transfer's
-// own timeouts end it, and the partial is resumed. Nor with an unknown total
-// when there are bytes on disk, which might be most of it.
 std::string StepJson(const std::string& policy, const std::string& state,
                      double now_ms, double on_disk, double received,
                      double total);

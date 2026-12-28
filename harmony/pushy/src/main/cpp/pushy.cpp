@@ -1485,23 +1485,17 @@ static napi_value ResumeClassifyResponse(napi_env env, napi_callback_info info) 
                             static_cast<long long>(partial_size)));
 }
 
-// sidecar(url, etag, lastModified, previousSidecar, total, givenUp)
+// sidecar(url, etag, lastModified, previousSidecar, total)
 static napi_value ResumeSidecar(napi_env env, napi_callback_info info) {
-  napi_value args[6] = {};
-  std::string text[6];
+  napi_value args[5] = {};
+  std::string text[5];
   double total = 0;
-  bool given_up = false;
-  if (!GetFlowArgs(env, info, "resumeSidecar", 6, 0b001111, args, text) ||
+  if (!GetFlowArgs(env, info, "resumeSidecar", 5, 0b01111, args, text) ||
       !GetFlowNumber(env, args[4], "resumeSidecar", &total)) {
     return nullptr;
   }
-  if (napi_get_value_bool(env, args[5], &given_up) != napi_ok) {
-    napi_throw_type_error(env, nullptr, "resumeSidecar expects a boolean");
-    return nullptr;
-  }
   return NewString(env, pushy::resume::SidecarJson(text[0], text[1], text[2], text[3],
-                                                   static_cast<long long>(total),
-                                                   given_up));
+                                                   static_cast<long long>(total)));
 }
 
 // slowTransferStep(policy, state, nowMs, onDisk, received, total) -> the next

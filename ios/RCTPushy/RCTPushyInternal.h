@@ -165,11 +165,6 @@ PUSHY_HIDDEN dispatch_queue_t PushyFileQueue(void);
 // read: a JSON array of what RCTPushyDownloader's transferHandler gets.
 PUSHY_HIDDEN NSString *PushyTakeTransfers(NSString *hash);
 
-// What earlier downloads left of a version's archives, per strategy, for the
-// order of their mirrors: {"diff": {sidecar, size}, "pdiff": ..., "full": ...},
-// the ones without a sidecar left out.
-PUSHY_HIDDEN NSDictionary *PushyPartialDownloads(NSString *hash);
-
 // The download → unzip → patch → install pipeline and version activation. No
 // bridge needed: JS calls and the native round share it.
 @interface RCTPushyInstaller : NSObject

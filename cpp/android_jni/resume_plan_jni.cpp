@@ -45,13 +45,13 @@ jstring pushy::jni_natives::ResumeClassifyResponse(
 
 jstring pushy::jni_natives::ResumeSidecar(JNIEnv* env, jclass, jstring url, jstring etag,
                                           jstring last_modified, jstring previous_sidecar,
-                                          jlong total, jboolean given_up) {
+                                          jlong total) {
   try {
     return ToJString(env, pushy::resume::SidecarJson(
                               JStringToString(env, url), JStringToString(env, etag),
                               JStringToString(env, last_modified),
                               JStringToString(env, previous_sidecar),
-                              static_cast<long long>(total), given_up == JNI_TRUE));
+                              static_cast<long long>(total)));
   } catch (...) {
     return nullptr;
   }

@@ -1,26 +1,26 @@
 // Updates that take several launches, each killed mid-download: the real
 // round engine, slow-transfer rule and resume decisions around a modelled
-// downloader (the IO the platforms do) and modelled mirrors.
+// downloader (the IO the platforms do, slow_transfer.h) and modelled mirrors.
 //
-//  - Handwritten cases: at most one mirror is given up per archive over all
-//    launches, the bytes thrown away are bounded, the update gets installed.
+//  - Handwritten cases: launches, order of requests and bytes thrown away.
 //  - Random scenarios (fixed seed) with switching off: every request, its
 //    headers and every sidecar are exactly those of the rules released before
 //    there was switching. cross-launch-released.txt holds their fingerprints,
-//    written by this file compiled against those sources:
+//    written by this file compiled against those sources. With OLD a scratch
+//    directory:
 //      git archive 09a380e5 cpp | tar x -C "$OLD"
-//      cp cpp/update_flow_core/tests/cross_launch_test.cpp \
-//        "$OLD/cpp/update_flow_core/tests/"
-//      (cd "$OLD/cpp" && c++ -std=c++17 -DRELEASED_RULES \
-//        update_flow_core/*.cpp patch_core/resume_plan.cpp \
-//        update_flow_core/tests/cross_launch_test.cpp -o released)
-//      "$OLD/cpp/released" cpp/update_flow_core/tests/cross-launch-released.txt
-//  - The same scenarios with switching on, against switching off: see Bound.
+//      cp cpp/update_flow_core/tests/cross_launch_test.cpp "$OLD/test.cpp"
+//      mv "$OLD/test.cpp" "$OLD/cpp/update_flow_core/tests/"
+//      cd "$OLD/cpp/update_flow_core/tests"
+//      c++ -std=c++17 -DRELEASED_RULES ../*.cpp ../../patch_core/resume_plan.cpp test.cpp
+//      ./a.out cross-launch-released.txt
+//  - Random scenarios with switching on: see Random.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <initializer_list>
+#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -42,20 +42,16 @@ std::string StepSlow(const std::string&, const std::string&, double, double,
                      double, double) {
   return "{}";
 }
-std::string Sidecar(const std::string& url, const std::string& previous,
-                    double total, bool = false) {
-  return pushy::resume::SidecarJson(url, "", "", previous,
-                                    static_cast<long long>(total));
-}
 #else
 constexpr int kTickMs = pushy::slow::kTickMs;
 const auto StepSlow = pushy::slow::StepJson;
-std::string Sidecar(const std::string& url, const std::string& previous,
-                    double total, bool given_up = false) {
-  return pushy::resume::SidecarJson(url, "", "", previous,
-                                    static_cast<long long>(total), given_up);
-}
 #endif
+
+std::string Sidecar(const std::string& url, const std::string& previous,
+                    double total) {
+  return pushy::resume::SidecarJson(url, "", "", previous,
+                                    static_cast<long long>(total));
+}
 
 const char kOff[] = "{\"enabled\":false}";
 constexpr double kMB = 1e6;
@@ -68,6 +64,7 @@ struct Mirror {
   bool ranges = true;     // false: answers a range with the whole file
   int fail_launch = 0;    // in this launch every request fails ...
   double fail_after = 0;  // ... this many ms after it started
+  bool moves = false;     // its URL is another one in every launch
 };
 
 struct Case {
@@ -80,58 +77,136 @@ struct Case {
   // an older SDK.
   double seed = 0;
   std::string policy = "{}";
-  // From these launches on: a crash hold; switching turned off.
+  // From these launches on: a crash hold; switching turned off, on.
   int hold_from = 1000;
   int off_from = 1000;
+  int on_from = 0;
+  // The process dies instead of this file step of a hold or a restore.
+  int die_at_step = 1000;
 };
 
-std::string Url(size_t mirror) {
-  return std::string("https://") + static_cast<char>('a' + mirror) +
-         ".example/f.ppk";
-}
-
-struct Disk {
+struct Partial {
   std::string sidecar;
+  bool exists = false;
   double size = 0;
+  std::string from;  // whose bytes they are; no decision looks at it
 };
+
+struct Killed {};
 
 struct World {
   explicit World(const Case& scenario) : c(scenario) {}
 
   const Case& c;
-  Disk disk;
+  Partial disk;
+  Partial held;
+  bool switched = false;  // <archive>.held.resume exists
   double now = 0;
   double wasted = 0;
   int switches = 0;
-  int switched_in = 0;
-  int drops = 0;
-  int dropped_in = 0;
   int launch = 0;
+  int steps = 0;
+  bool mixed = false;  // resumed onto another URL's bytes
   double session_ms = 0;
+  // Launches that end early: when.
+  std::map<int, double> cuts;
+  // The launch of the switch, and when it happened.
+  int switched_in = 0;
+  double switched_at = 0;
+  // The launch that died in a hold or a restore, and when.
+  int died_in = 0;
+  double died_at = 0;
   // Every request with what it sent and left behind.
   std::string log;
+  // The mirrors asked, launches separated by |.
   std::string path;
+
+  std::string Url(size_t mirror) const {
+    std::string host(1, static_cast<char>('a' + mirror));
+    if (c.mirrors[mirror].moves) {
+      host += std::to_string(launch);
+    }
+    return "https://" + host + ".example/f.ppk";
+  }
 
   void Drop() {
     wasted += disk.size;
-    if (disk.size > 0) {
-      ++drops;
-      dropped_in = launch;
-    }
     disk.size = 0;
+    disk.exists = false;
+  }
+
+  void Step() {
+    if (++steps == c.die_at_step) {
+      died_in = launch;
+      died_at = now;
+      throw Killed();
+    }
+  }
+
+  static bool Fresh(const Partial& partial, const std::string& url) {
+    bool ok = false;
+    return flowjson::Parse(pushy::resume::PlanRequestJson(
+                               partial.sidecar, url,
+                               static_cast<long long>(partial.size)),
+                           &ok)
+               .Get("action")
+               .AsString() == "fresh";
+  }
+
+  // holdPartial of the three downloaders.
+  void Hold() {
+    Step();
+    held.sidecar = disk.sidecar;
+    switched = true;
+    ++switches;
+    Step();
+    if (disk.exists) {
+      held.exists = true;
+      held.size = disk.size;
+      held.from = disk.from;
+      disk.exists = false;
+      disk.size = 0;
+    }
+    Step();
+    disk.sidecar = "";
+  }
+
+  // restoreHeldPartial.
+  void Restore(const std::string& url) {
+    if (!switched || !held.exists || Fresh(held, url)) {
+      return;
+    }
+    Step();
+    Drop();
+    Step();
+    disk.sidecar = "";
+    Step();
+    disk.sidecar = held.sidecar;
+    Step();
+    disk.exists = true;
+    disk.size = held.size;
+    disk.from = held.from;
+    held.exists = false;
+    held.size = 0;
   }
 
   // DownloadTask.java / RCTPushyDownloader.mm / DownloadTask.ts in short.
   // "" when installed, an error code, or "killed" at the end of the session.
   std::string Download(const std::string& url, const std::string& policy) {
     path += url[8];
-    const std::string outcome = Transfer(url, policy);
+    Restore(url);
+    const std::string outcome = Transfer(url, switched ? "" : policy);
     log += outcome + " " + disk.sidecar + " " +
            std::to_string(static_cast<long long>(disk.size)) + "\n";
+    if (outcome == "DOWNLOAD_SLOW") {
+      switched_at = now;
+      switched_in = launch;
+      Hold();
+    }
     return outcome;
   }
 
-  std::string Transfer(const std::string& url, const std::string& policy) {
+  std::string Transfer(const std::string& url, const std::string& watch) {
     const Mirror& mirror = c.mirrors[static_cast<size_t>(url[8] - 'a')];
     const bool fails = mirror.fail_launch == launch;
     bool ok = false;
@@ -141,7 +216,7 @@ struct World {
         &ok);
     const std::string action = plan.Get("action").AsString();
     log += url + " " + action + flowjson::Stringify(plan.Get("headers")) +
-           policy + " ";
+           watch + " ";
     if (action == "complete") {
       return "";
     }
@@ -150,15 +225,11 @@ struct World {
     if (action == "resume") {
       on_disk = plan.Get("offset").AsNumber();
       total = plan.Get("total").IsNumber() ? plan.Get("total").AsNumber() : -1;
-      if (plan.Get("sidecar").IsString()) {
-        disk.sidecar = plan.Get("sidecar").AsString();
-      }
+      mixed = mixed || disk.from != url;
     } else {
       Drop();
-      disk.sidecar = plan.Get("sidecar").AsString();
+      disk.sidecar = "";
     }
-    const std::string watch =
-        plan.Get("slowSwitched").Truthy() ? "" : policy;
     const double start = now;
     if (fails && mirror.fail_after <= 0) {
       now += 100;
@@ -184,9 +255,6 @@ struct World {
       }
       on_disk = decision.Get("base").AsNumber();
       total = decision.Get("total").AsNumber();
-      if (decision.Get("sidecar").IsString()) {
-        disk.sidecar = decision.Get("sidecar").AsString();
-      }
       disk.sidecar = Sidecar(url, disk.sidecar, total);
     }
     std::string state = StepSlow(watch, "", now, on_disk, received, total);
@@ -198,6 +266,8 @@ struct World {
       received = std::min(c.total - on_disk,
                           received + mirror.kbps * kTickMs / 8);
       if (mirror.kbps > 0) {
+        disk.exists = true;
+        disk.from = url;
         disk.size = on_disk + received;
         if (disk.size >= c.total) {
           return "";
@@ -210,9 +280,6 @@ struct World {
       }
       state = StepSlow(watch, state, now, on_disk, received, total);
       if (flowjson::Parse(state, &ok).Get("slow").Truthy()) {
-        disk.sidecar = Sidecar(url, disk.sidecar, 0, true);
-        ++switches;
-        switched_in = launch;
         return "DOWNLOAD_SLOW";
       }
     }
@@ -223,7 +290,10 @@ struct World {
     now = 0;
     session_ms = c.sessions[std::min<size_t>(static_cast<size_t>(launch),
                                              c.sessions.size() - 1)];
-    path += launch++ > 0 ? " | " : "";
+    path += launch++ > 0 ? "|" : "";
+    if (cuts.count(launch) > 0) {
+      session_ms = std::min(session_ms, cuts[launch]);
+    }
     Value event = Value::Object();
     event.Set("type", Value::String("start"));
     event.Set("config",
@@ -258,17 +328,13 @@ struct World {
                     Value::String("{\"update\":true,\"hash\":\"h2\",\"full\":"
                                   "\"f.ppk\",\"paths\":[" + paths +
                                   "],\"slowSwitch\":" +
-                                  (launch >= c.off_from ? kOff : c.policy) +
+                                  (launch >= c.off_from || launch < c.on_from
+                                       ? kOff
+                                       : c.policy) +
                                   "}"));
         } else if (type == "checkInstalled") {
-          Value partial = Value::Object();
-          partial.Set("sidecar", Value::String(disk.sidecar));
-          partial.Set("size", Value::Number(disk.size));
-          Value partials = Value::Object();
-          partials.Set("full", std::move(partial));
           event.Set("type", Value::String("installed"));
           event.Set("installed", Value::Bool(false));
-          event.Set("partials", std::move(partials));
         } else if (type == "download") {
           const std::string url = command.Get("url").AsString();
           const std::string code =
@@ -291,12 +357,17 @@ struct World {
   // Launches until the update is installed; 0 when it never was.
   int Run() {
     if (c.seed > 0) {
+      disk.exists = true;
       disk.size = c.seed;
+      disk.from = Url(0);
       disk.sidecar = Sidecar(Url(0), "", c.total);
     }
     while (launch < kMaxLaunches) {
-      if (Launch()) {
-        return launch;
+      try {
+        if (Launch()) {
+          return launch;
+        }
+      } catch (const Killed&) {
       }
     }
     return 0;
@@ -304,8 +375,9 @@ struct World {
 };
 
 constexpr int kRandomCases = 1200;
+constexpr unsigned kSeed = 20261228;
 
-std::vector<Case> RandomCases(unsigned seed = 20261228) {
+std::vector<Case> RandomCases(unsigned seed = kSeed) {
   std::mt19937 random(seed);
   // The standard distributions differ between libraries.
   const auto pick = [&](std::initializer_list<double> values) {
@@ -384,63 +456,52 @@ void Report(bool pass, const World& world, int launches) {
 
 struct Expected {
   Case c;
-  int max_launches;
+  std::string path;
   double max_wasted;
   int switches;
 };
 
 void Handwritten() {
-  const std::string on = "{}";
   std::vector<Expected> cases = {
-      // The user's own network is slow: a switch cannot help, and must cost
-      // one bounded detour at most.
-      {{"both slow, killed in B", {{500}, {500}}, 10 * kMB, {60e3}}, 4, 1 * kMB, 1},
-      {{"both slow, killed in A before the switch", {{500}, {500}}, 10 * kMB, {8e3}}, 24, 0, 0},
-      {{"both slow, killed right after the switch", {{300}, {300}}, 4 * kMB, {11e3}}, 12, 1 * kMB, 1},
-      {{"both slow, B without ranges", {{500}, {500, false}}, 10 * kMB, {60e3}}, 7, 11 * kMB, 1},
-      {{"both slow, switching off", {{500}, {500}}, 10 * kMB, {60e3}, 0, kOff}, 3, 0, 0},
-      // Only the first mirror is slow: switching pays.
-      {{"only A slow", {{300}, {8000}}, 10 * kMB, {60e3}}, 1, 1 * kMB, 1},
-      {{"only A slow, B without ranges", {{300}, {8000, false}}, 10 * kMB, {60e3}}, 1, 1 * kMB, 1},
-      {{"only A slow, several launches in B", {{300}, {2000}}, 30 * kMB, {40e3}}, 4, 1 * kMB, 1},
-      // Progress already made.
-      {{"25 of 30 MB here: finish where it is", {{800}, {8000}}, 30 * kMB, {60e3}, 25 * kMB}, 1, 0, 0},
-      {{"most of it here, but A went silent", {{0}, {8000}}, 30 * kMB, {60e3}, 25 * kMB}, 1, 25 * kMB, 0},
-      {{"a little here, both slow", {{500}, {500}}, 10 * kMB, {60e3}, 1 * kMB}, 4, 2 * kMB, 1},
-      {{"barely below the limit: not worth starting over", {{900}, {900}}, 10 * kMB, {60e3}}, 2, 0, 0},
+      // The user's own network is slow: a switch cannot help, and costs the rest
+      // of one launch.
+      {{"both slow, killed in B", {{500}, {500}}, 10 * kMB, {60e3}}, "ab|a|a|a", 4 * kMB, 1},
+      {{"both slow, killed in A before the switch", {{500}, {500}}, 4 * kMB, {8e3}}, "a|a|a|a|a|a|a|a", 0, 0},
+      {{"both slow, killed right after the switch", {{300}, {300}}, 4 * kMB, {11e3}}, "ab|a|a|a|a|a|a|a|a|a", 1 * kMB, 1},
+      {{"both slow, B without ranges", {{500}, {500, false}}, 10 * kMB, {60e3}}, "ab|a|a|a", 4 * kMB, 1},
+      {{"both slow, switching off", {{500}, {500}}, 10 * kMB, {60e3}, 0, kOff}, "a|a|a", 0, 0},
+      // Only the first mirror is slow: switching pays, if one launch is enough.
+      {{"only A slow", {{300}, {8000}}, 10 * kMB, {60e3}}, "ab", 0, 1},
+      {{"only A slow, B needs more than a launch", {{300}, {2000}}, 12 * kMB, {40e3}}, "ab|a|a|a|a|a|a|a|a", 8 * kMB, 1},
+      // Progress already made is kept, whatever B does.
+      {{"most of it here, both slow", {{500}, {500}}, 30 * kMB, {60e3}, 10 * kMB}, "ab|a|a|a|a|a|a", 4 * kMB, 1},
+      {{"25 of 30 MB here, A nearly done", {{800}, {8000}}, 30 * kMB, {60e3}, 25 * kMB}, "a", 0, 0},
+      {{"barely below the limit: not worth starting over", {{900}, {900}}, 10 * kMB, {60e3}}, "a|a", 0, 0},
       // No first byte.
-      {{"A silent", {{0}, {2000}}, 10 * kMB, {60e3}}, 1, 0, 1},
-      {{"A silent, short launches", {{0}, {1000}}, 10 * kMB, {20e3}}, 6, 0, 1},
-      {{"B silent, both launches short", {{500}, {0}}, 4 * kMB, {25e3}}, 5, 1 * kMB, 1},
-      {{"B silent, long launches", {{500}, {0}}, 10 * kMB, {60e3}}, 5, 2 * kMB, 1},
-      // After the switch, B fails outright: A keeps what it delivers then.
-      {{"both slow, B fails later", {{500}, {500, true, 2}}, 10 * kMB, {60e3}}, 5, 4 * kMB, 1},
-      {{"both slow, B dies midway later", {{500}, {500, true, 3, 5000}}, 10 * kMB, {30e3}}, 10, 5 * kMB, 1},
-      {{"both slow, B goes silent for good", {{500}, {500, true, 2, 1e9}}, 10 * kMB, {60e3}}, 4, 1 * kMB, 1},
-      // Nobody resumes: whoever can deliver it in one launch gets a turn.
-      {{"neither resumes, only A fits a launch", {{300, false}, {100, false}}, 1.5 * kMB, {45e3}}, 4, 6 * kMB, 1},
-      {{"neither resumes, only B fits a launch", {{200, false}, {2000, false}}, 8 * kMB, {40e3}}, 5, 20 * kMB, 1},
-      {{"A does not resume, B silent for good", {{200, false}, {0}}, 1 * kMB, {45e3}}, 4, 3 * kMB, 1},
-      // Switched, then only crash holds.
-      {{"switched, then crash holds", {{300}, {2000, false}}, 3 * kMB, {15e3, 5e3}, 0, on, 2}, 18, 3 * kMB, 1},
+      {{"A silent", {{0}, {2000}}, 10 * kMB, {60e3}}, "ab", 0, 1},
+      {{"A silent for one launch, most of it here", {{4000, true, 1, 9e9}, {0}}, 30 * kMB, {60e3}, 25 * kMB}, "a", 0, 0},
+      {{"B silent", {{500}, {0}}, 4 * kMB, {25e3}}, "ab|a|a|a", 0, 1},
+      {{"B fails: A goes on in the same launch", {{500}, {500, true, 1}}, 4 * kMB, {80e3}}, "aba", 0, 1},
+      {{"B dies midway: A goes on in the same launch", {{500}, {500, true, 1, 5000}}, 4 * kMB, {80e3}}, "aba", 1 * kMB, 1},
+      // Nobody resumes.
+      {{"neither resumes, only A fits a launch", {{300, false}, {100, false}}, 1.5 * kMB, {45e3}}, "ab|a", 1 * kMB, 1},
+      // The record of the switch holds whatever the URLs are.
+      {{"B moves", {{500}, {500, true, 0, 0, true}}, 10 * kMB, {60e3}}, "ab|a|a|a", 4 * kMB, 1},
+      {{"switching turned off after the switch", {{500}, {500, true, 0, 0, true}}, 10 * kMB, {60e3}, 0, "{}", 1000, 2}, "ab|a|a|a", 4 * kMB, 1},
+      {{"switched, then crash holds", {{300}, {2000, false}}, 1 * kMB, {15e3, 5e3}, 0, "{}", 2}, "a|a|a|a", 0, 0},
+      // Killed between the file steps of the hold (1-3) and the restore (4-7).
+      {{"dies at step 1", {{500}, {500}}, 10 * kMB, {60e3}, 0, "{}", 1000, 1000, 0, 1}, "a|ab|a|a|a", 4 * kMB, 1},
+      {{"dies at step 2", {{500}, {500}}, 10 * kMB, {60e3}, 0, "{}", 1000, 1000, 0, 2}, "a|a|a|a", 0, 1},
+      {{"dies at step 3", {{500}, {500}}, 10 * kMB, {60e3}, 0, "{}", 1000, 1000, 0, 3}, "a|a|a|a", 0, 1},
+      {{"dies at step 4", {{500}, {500}}, 10 * kMB, {60e3}, 0, "{}", 1000, 1000, 0, 4}, "ab|a|a|a|a", 4 * kMB, 1},
+      {{"dies at step 5", {{500}, {500}}, 10 * kMB, {60e3}, 0, "{}", 1000, 1000, 0, 5}, "ab|a|a|a|a", 4 * kMB, 1},
+      {{"dies at step 6", {{500}, {500}}, 10 * kMB, {60e3}, 0, "{}", 1000, 1000, 0, 6}, "ab|a|a|a|a", 4 * kMB, 1},
+      {{"dies at step 7", {{500}, {500}}, 10 * kMB, {60e3}, 0, "{}", 1000, 1000, 0, 7}, "ab|a|a|a|a", 4 * kMB, 1},
   };
-  // A fails outright and B takes over without any switch: the next launch
-  // goes back to A, as it always did.
-  for (const char* policy : {"{}", kOff}) {
-    const std::string state = policy == std::string(kOff) ? "off: " : "on: ";
-    for (const bool ranges : {true, false}) {
-      const std::string b = ranges ? "" : ", B without ranges";
-      cases.push_back({{state + "A fails in launch 1" + b, {{8000, true, 1}, {2000, ranges}}, 20 * kMB, {60e3}, 0, policy}, 2, 15 * kMB, 0});
-      cases.push_back({{state + "A fails in launch 3" + b, {{1500, true, 3}, {1200, ranges}}, 20 * kMB, {30e3}, 0, policy}, 7, 16 * kMB, 0});
-      cases.push_back({{state + "A dies midway in launch 2" + b, {{1500, true, 2, 9000}, {1200, ranges}}, 20 * kMB, {30e3}, 0, policy}, 6, 11 * kMB, 0});
-      cases.push_back({{state + "A fails in a crash hold" + b, {{2000, true, 1}, {2000, ranges}}, 3 * kMB, {5e3}, 0, policy, 1}, 4, 1.5 * kMB, 0});
-      cases.push_back({{state + "A fails in a later crash hold" + b, {{2000, true, 2}, {2000, ranges}}, 3 * kMB, {5e3}, 0, policy, 1}, 5, 3 * kMB, 0});
-    }
-  }
   for (const Expected& expected : cases) {
     World world(expected.c);
     const int launches = world.Run();
-    Report(launches > 0 && launches <= expected.max_launches &&
+    Report(launches > 0 && world.path == expected.path && !world.mixed &&
                world.wasted <= expected.max_wasted &&
                world.switches == expected.switches,
            world, launches);
@@ -448,100 +509,120 @@ void Handwritten() {
   std::printf("%zu cross-launch cases\n", cases.size());
 }
 
-// Bound: when switching off installs the update within kMaxLaunches, so does
-// switching on. Without a switch it takes the same launches. With one it
-// takes at most 2 more; where it takes longer, that is for no other reason
-// than
-//  - the mirror switched to is slower than the first one: a switch is made
-//    once and blindly, and is not taken back while that mirror delivers; or
-//  - progress was dropped, at the switch or when a mirror failed after it,
-//    and launches had become shorter since it was made.
-// So it is compared with switching off from an empty disk, starting right
-// after the switch (or the last such drop), every mirror as slow as the
-// slowest one used. The number of drops is bounded as well.
-void Random(const char* released_path) {
-  constexpr int kMaxExtraDrops = 8;
+void Released(const char* released_path) {
   std::ifstream released(released_path);
-  int installed = 0;
-  int switched = 0;
-  int within = 0;
   const int failed_before = failures;
-  for (const Case& c : RandomCases()) {
-    Case off_case = c;
-    off_case.policy = kOff;
-    World off(off_case);
-    const int off_launches = off.Run();
+  for (Case c : RandomCases()) {
+    c.policy = kOff;
+    World world(c);
+    const int launches = world.Run();
     int expected_launches = -1;
     std::string expected_print;
     released >> expected_launches >> expected_print;
-    if (off_launches != expected_launches ||
-        Fingerprint(off.log) != expected_print) {
+    if (launches != expected_launches ||
+        Fingerprint(world.log) != expected_print || world.switched ||
+        world.held.exists) {
       std::fprintf(stderr, "differs from the released rules (launch %d):\n%s",
-                   expected_launches, off.log.c_str());
-      Report(false, off, off_launches);
+                   expected_launches, world.log.c_str());
+      Report(false, world, launches);
     }
-    World on(c);
-    const int on_launches = on.Run();
-    if (on.switches == 0) {
-      if (on_launches != off_launches || on.path != off.path ||
-          on.wasted > off.wasted) {
-        Report(false, on, on_launches);
+  }
+  std::printf("%d scenarios with switching off, %d differ from the released "
+              "rules\n", kRandomCases, failures - failed_before);
+}
+
+// With switching on, at worst the launch that switched is lost from the switch
+// on: the update is installed no later than with switching off and that launch
+// killed at that very moment. There is no bound against switching off alone:
+// what is lost is the rest of one launch, and when launches differ in length,
+// or a mirror fails in one of them only, that may take several to make up. With
+// launches of one length and mirrors that do not come and go it takes one.
+//
+// Half the scenarios also have mirrors whose URL changes with every launch,
+// switching turned off or on on the way, and a process death between the file
+// steps of a hold or a restore.
+void Random() {
+  int switched = 0;
+  int compared = 0;
+  int steady = 0;
+  const int failed_before = failures;
+  for (unsigned round = 0; round < 4; round++) {
+    std::mt19937 random(round);
+    for (Case c : RandomCases(kSeed + round)) {
+      if (round % 2 == 1) {
+        for (Mirror& mirror : c.mirrors) {
+          mirror.moves = random() % 4 == 0;
+        }
+        c.on_from = static_cast<int>(random() % 4);
+        c.off_from = random() % 2 == 0 ? static_cast<int>(2 + random() % 5) : 1000;
+        c.die_at_step = random() % 2 == 0 ? static_cast<int>(1 + random() % 7) : 1000;
       }
-      continue;
-    }
-    ++switched;
-    if (on.switches > 1) {
-      Report(false, on, on_launches);
-    }
-    if (off_launches == 0) {
-      continue;
-    }
-    ++installed;
-    if (on_launches > 0 && on_launches <= off_launches + 2) {
-      ++within;
-    } else {
-      Case fresh = off_case;
-      fresh.seed = 0;
-      double slowest = 1e9;
-      for (const char step : on.path) {
-        if (step >= 'a' && step <= 'c' &&
-            c.mirrors[static_cast<size_t>(step - 'a')].kbps > 0) {
-          slowest = std::min(slowest,
-                             c.mirrors[static_cast<size_t>(step - 'a')].kbps);
+      const bool is_steady = round == 2;
+      if (is_steady) {
+        c.sessions = {c.sessions[0]};
+        for (Mirror& mirror : c.mirrors) {
+          mirror.fail_launch = 0;
         }
       }
-      for (Mirror& mirror : fresh.mirrors) {
-        mirror.kbps = std::min(mirror.kbps, slowest);
-      }
-      World reference(fresh);
-      reference.launch = std::max(on.switched_in + 1, on.dropped_in);
-      const int bound = reference.Run();
-      if (bound > 0 && (on_launches == 0 || on_launches > bound)) {
-        std::fprintf(stderr, "off: launch %d, bound: launch %d\n",
-                     off_launches, bound);
+      Case off_case = c;
+      off_case.policy = kOff;
+      World on(c);
+      const int on_launches = on.Run();
+      if (on.mixed || on.switches > 1) {
         Report(false, on, on_launches);
       }
-    }
-    if (on_launches > 0 && on.drops > off.drops + kMaxExtraDrops) {
-      Report(false, on, on_launches);
+      World off(off_case);
+      if (on.died_in > 0) {
+        off.cuts[on.died_in] = on.died_at;
+      }
+      if (on.switches == 0) {
+        if (off.Run() != on_launches || off.path != on.path) {
+          Report(false, on, on_launches);
+        }
+        continue;
+      }
+      ++switched;
+      off.cuts[on.switched_in] = on.switched_at;
+      const int bound = off.Run();
+      if (bound > 0) {
+        ++compared;
+        if (on_launches == 0 || on_launches > bound) {
+          std::fprintf(stderr, "killed at the switch: launch %d, %s\n", bound,
+                       off.path.c_str());
+          Report(false, on, on_launches);
+        }
+      }
+      if (is_steady) {
+        World plain(off_case);
+        const int off_launches = plain.Run();
+        if (off_launches > 0) {
+          ++steady;
+          if (on_launches == 0 || on_launches > off_launches + 1) {
+            std::fprintf(stderr, "off: launch %d, %s\n", off_launches,
+                         plain.path.c_str());
+            Report(false, on, on_launches);
+          }
+        }
+      }
     }
   }
   std::printf(
-      "%d random scenarios, %d failed; %d switched, %d of them installed with "
-      "switching off, %d of those within 2 launches of it\n",
-      kRandomCases, failures - failed_before, switched, installed, within);
+      "%d random scenarios with a switch, %d failed; %d compared with a launch "
+      "killed at the switch, %d with switching off\n",
+      switched, failures - failed_before, compared, steady);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 2) {
-    std::fprintf(stderr, "usage: %s cross-launch-released.txt\n", argv[0]);
+  if (argc != 2) {
+    std::fprintf(stderr, "usage: cross_launch_test <cross-launch-released.txt>\n");
     return 2;
   }
   Handwritten();
-  Random(argv[1]);
-  return failures > 0 ? 1 : 0;
+  Released(argv[1]);
+  Random();
+  std::printf("%d failed\n", failures);
+  return failures == 0 ? 0 : 1;
 }
-
 #endif

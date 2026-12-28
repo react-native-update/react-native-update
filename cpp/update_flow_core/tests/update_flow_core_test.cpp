@@ -42,9 +42,6 @@ Value Dispatch(const std::string& fn, const Value& args, bool* known) {
   if (fn == "demoteSlowMirror") {
     return flowcore::DemoteSlowMirror(args.At(0), args.At(1).AsString());
   }
-  if (fn == "orderMirrors") {
-    return flowcore::OrderMirrors(args.At(0), args.At(1));
-  }
   if (fn == "joinUrls") {
     return flowcore::JoinUrls(args.At(0), args.At(1));
   }

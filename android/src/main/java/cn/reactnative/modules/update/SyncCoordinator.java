@@ -370,9 +370,6 @@ final class SyncCoordinator {
 
         boolean hasCompletedVersion(String hash);
 
-        /** What earlier downloads left of the version's archives. */
-        JSONObject partialDownloads(String hash);
-
         /** UpdateContext.commitSyncResult: whether the commit landed. */
         boolean commitSyncResult(
             long expectedGeneration, @Nullable String hash, @Nullable String hashInfoJson,
@@ -447,11 +444,6 @@ final class SyncCoordinator {
         @Override
         public boolean hasCompletedVersion(String hash) {
             return context.hasCompletedVersion(hash);
-        }
-
-        @Override
-        public JSONObject partialDownloads(String hash) {
-            return context.partialDownloads(hash, context.getCurrentVersion());
         }
 
         @Override
@@ -572,8 +564,7 @@ final class SyncCoordinator {
             case "checkInstalled":
                 return new JSONObject()
                     .put("type", "installed")
-                    .put("installed", host.hasCompletedVersion(command.getString("hash")))
-                    .put("partials", host.partialDownloads(command.getString("hash")));
+                    .put("installed", host.hasCompletedVersion(command.getString("hash")));
             case "download":
                 return download(command, host, host);
             case "commit":

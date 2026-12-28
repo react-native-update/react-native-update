@@ -84,14 +84,12 @@ int main(int argc, char** argv) {
     const std::string name = "sidecar " + Str(c.Get("name"));
     const std::string out = pushy::resume::SidecarJson(
         url, Str(c.Get("etag")), Str(c.Get("lastModified")),
-        Str(c.Get("previous")), Int(c.Get("total")),
-        c.Get("givenUp").Truthy());
+        Str(c.Get("previous")), Int(c.Get("total")));
     Check(flowjson::Value::DeepEquals(ParseOrDie(out, name), c.Get("expected")),
           name + " -> " + out);
     // What a downloader writes it must read back as the same partial.
     const std::string plan = pushy::resume::PlanRequestJson(out, url, 1);
     Check(ParseOrDie(plan, name).Get("action").AsString() != "fresh" ||
-              c.Get("expected").Get("url").AsString().empty() ||
               Int(c.Get("total")) == 1,
           name + ": written sidecar does not read back");
     ++cases;

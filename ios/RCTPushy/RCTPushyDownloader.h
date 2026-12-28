@@ -5,10 +5,6 @@
 // step, which must drop it together with the archive it vouches for.
 FOUNDATION_EXPORT NSString *RCTPushyResumeSidecarPath(NSString *savePath);
 
-// What earlier downloads left at `savePath`, for the order of its mirrors
-// (flowcore::OrderMirrors): {sidecar, size}; nil without a sidecar.
-FOUNDATION_EXPORT NSDictionary *RCTPushyPartialDownload(NSString *savePath);
-
 // Size of the file at `path` in bytes; -1 when it cannot be read.
 FOUNDATION_EXPORT long long RCTPushyFileSize(NSString *path);
 

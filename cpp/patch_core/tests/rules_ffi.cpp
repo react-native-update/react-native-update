@@ -37,9 +37,9 @@ EXPORTED const char* classifyResponse(int status, double resume_offset,
 }
 
 EXPORTED const char* sidecar(const char* url, const char* previous,
-                             double total, bool given_up) {
-  return Keep(pushy::resume::SidecarJson(url, "", "", previous, Bytes(total),
-                                         given_up));
+                             double total) {
+  return Keep(
+      pushy::resume::SidecarJson(url, "", "", previous, Bytes(total)));
 }
 
 EXPORTED const char* slowStep(const char* policy, const char* state, double now,
