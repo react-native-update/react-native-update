@@ -41,8 +41,9 @@ jobs:
     name: e2e-ios (Colab)
     # The dispatcher ignores forks; without this their job would stay queued.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    # A label of this run's own, so that no other run can be given its VM.
-    runs-on: [self-hosted, "colab-ios-${{ github.run_id }}-${{ github.run_attempt }}"]
+    # A label of this run's own, so that no other run can be given its VM. The
+    # dispatcher refuses a second label: other jobs could ask for that one.
+    runs-on: "colab-ios-${{ github.run_id }}-${{ github.run_attempt }}"
     timeout-minutes: 80
     env:
       E2E_PLATFORM: ios
