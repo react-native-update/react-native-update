@@ -27,5 +27,6 @@ final class ResumePlan {
         long partialSize);
 
     static native String sidecar(
-        String url, String etag, String lastModified, String previousSidecar, long total);
+        String url, String etag, String lastModified, String previousSidecar, long total,
+        boolean givenUp);
 }

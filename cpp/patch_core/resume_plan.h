@@ -16,6 +16,16 @@
 // (url always; the validators when the server sent them; total only when
 // known). A partial without a sidecar for the same URL is untrusted.
 //
+// It also remembers, across launches and mirrors, that this archive's one
+// switch away from a slow mirror (slow_transfer.h) is spent:
+//   "slow": URL    the mirror given up. While present, no mirror is given up
+//                  for this archive again.
+//   "avoid": URL   the mirror last asked that left nothing to resume: it has
+//                  not answered yet, or answers a range with the whole file.
+// flowcore::OrderMirrors reads both, so that the next launch continues where
+// bytes add up. Both go when the archive is consumed or discarded; a sidecar
+// may hold them alone, with "url": "".
+//
 // JSON strings in and out, so the bindings stay thin. Keep the core internal
 // to whichever binary links it (see podspec Core).
 #pragma GCC visibility push(hidden)
@@ -39,12 +49,18 @@ long long ParseContentRangeTotal(const std::string& header,
 // none) and the size of the partial on disk (0 when there is none):
 //   {"action":"complete","total":N}  the partial is the whole archive (the
 //       process died between download end and unzip): nothing to transfer.
-//   {"action":"resume","offset":N,"headers":{...}}  send these headers:
+//   {"action":"resume","offset":N,"total":N,"headers":{...}}  (total only
+//       when known) send these headers:
 //       Range, Accept-Encoding: identity (offsets must address the bytes on
 //       disk) and, when the sidecar has a validator, If-Range (a changed file
 //       then comes back as a full 200 instead of mismatched bytes).
 //   {"action":"fresh"}  discard the partial and its sidecar; send a plain
 //       request (fresh downloads keep the platform's transparent encoding).
+// "slowSwitched":true when no mirror may be given up as too slow any more.
+//
+// Here and in ClassifyResponseJson, a "sidecar" member is the text to go on
+// with instead of the one passed in: where the sidecar is to be deleted,
+// write it in its place. Only present once "slow" is recorded.
 std::string PlanRequestJson(const std::string& sidecar, const std::string& url,
                             long long partial_size);
 
@@ -77,10 +93,16 @@ std::string ClassifyResponseJson(int status, long long resume_offset,
 // when it is known (> 0). Downloaders write it before streaming and once more
 // with the final size after a complete, unencoded transfer, so a process
 // that dies between download end and unzip finds the archive complete even
-// when the length was unknown up front.
+// when the length was unknown up front. "slow" and "avoid" carry over from
+// any url's sidecar.
+//
+// given_up: this mirror was just given up as too slow. The sidecar of its
+// partial (previous_sidecar) stays as it is and records that; without a
+// trusted partial it vouches for none.
 std::string SidecarJson(const std::string& url, const std::string& etag,
                         const std::string& last_modified,
-                        const std::string& previous_sidecar, long long total);
+                        const std::string& previous_sidecar, long long total,
+                        bool given_up = false);
 
 }  // namespace resume
 }  // namespace pushy

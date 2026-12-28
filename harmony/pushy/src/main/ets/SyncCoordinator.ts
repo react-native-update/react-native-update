@@ -3,6 +3,7 @@ import deviceInfo from '@ohos.deviceInfo';
 import logger from './Logger';
 import NativePatchCore from './NativePatchCore';
 import type { UpdateContext } from './UpdateContext';
+import type { PartialDownload } from './DownloadTask';
 import { BundlePreparationRound, bundlePreparationResult } from './BundlePreparationResult';
 import type { BundlePreparationResult } from './BundlePreparationResult';
 import { monotonicNowMs } from './MonotonicClock';
@@ -51,6 +52,7 @@ interface RoundEvent {
   text?: string;
   at?: number;
   installed?: boolean;
+  partials?: Record<string, PartialDownload | undefined>;
   ok?: boolean;
   code?: string;
   timedOut?: boolean;
@@ -322,7 +324,14 @@ async function perform(
         : { type: 'http', text, at: Date.now() / 1000 };
     }
     case 'checkInstalled':
-      return { type: 'installed', installed: context.hasDownloadedVersion(command.hash ?? '') };
+      return {
+        type: 'installed',
+        installed: context.hasDownloadedVersion(command.hash ?? ''),
+        partials: context.partialDownloads(
+          command.hash ?? '',
+          context.getCurrentVersion(),
+        ),
+      };
     case 'download':
       return download(context, command);
     case 'commit':

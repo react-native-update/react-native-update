@@ -743,6 +743,9 @@ static BOOL PushyLoadRunnableConfig(NSString **json, NSDictionary **rejection) {
         event.Set("type", flowjson::Value::String("installed"));
         event.Set("installed", flowjson::Value::Bool(
             PushyHasCompletedVersionAtPath(PushyVersionDir(hash), hash)));
+        bool ok = false;
+        event.Set("partials", flowjson::Parse(
+            PushyToStdString(PushyJsonString(PushyPartialDownloads(hash)) ?: @"{}"), &ok));
     } else if (type == "download") {
         event = [self download:command];
     } else if (type == "commit") {

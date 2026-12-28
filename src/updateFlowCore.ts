@@ -407,6 +407,49 @@ export function demoteSlowMirror(urls: string[], slowUrl: string): string[] {
   ];
 }
 
+/** What an earlier launch left of one archive (native getPartialDownloads). */
+export interface PartialDownload {
+  /** The text of its resume sidecar (cpp/patch_core/resume_plan.h). */
+  sidecar?: string;
+  /** Bytes on disk. */
+  size?: number;
+}
+
+/**
+ * The mirrors of one artifact in the order to try them, given what an earlier
+ * launch left of it. The mirror that owns the partial goes first: only there
+ * do the bytes on disk count. Without one to continue, the mirror that last
+ * left nothing to resume, or else the one given up as too slow, goes last.
+ * Otherwise the order stands.
+ */
+export function orderMirrors(
+  urls: string[],
+  partial?: PartialDownload
+): string[] {
+  let sidecar: Record<string, unknown> = {};
+  try {
+    sidecar = Object(JSON.parse(partial?.sidecar || '{}'));
+  } catch {
+    // Not a sidecar: nothing to continue.
+  }
+  const text = (key: string) => {
+    const value = sidecar[key];
+    return typeof value === 'string' ? value : '';
+  };
+  const owner = text('url');
+  const avoid = text('avoid');
+  if (
+    owner &&
+    owner !== avoid &&
+    (partial?.size ?? 0) > 0 &&
+    urls.includes(owner)
+  ) {
+    return [owner, ...urls.filter((url) => url !== owner)];
+  }
+  const last = avoid || text('slow');
+  return last ? demoteSlowMirror(urls, last) : urls;
+}
+
 /**
  * Schema gate for a checkUpdate response (mirrors C++ IsValidCheckResult): a
  * JSON object carrying at least one verdict field of the expected type —
@@ -458,7 +501,8 @@ export function resolveCheckResult(
       if (rootResult.paths) {
         info.paths = rootResult.paths;
       }
-      if (rootResult.slowSwitch) {
+      // false (off) must not turn into absent (on).
+      if (rootResult.slowSwitch !== undefined) {
         info.slowSwitch = rootResult.slowSwitch;
       }
       return info;

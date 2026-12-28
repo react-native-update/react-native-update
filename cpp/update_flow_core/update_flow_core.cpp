@@ -175,6 +175,40 @@ Value DemoteSlowMirror(const Value& urls, const std::string& slowUrl) {
   return ordered;
 }
 
+Value OrderMirrors(const Value& urls, const Value& partial) {
+  bool ok = false;
+  const Value sidecar =
+      flowjson::Parse(partial.Get("sidecar").AsString(), &ok);
+  const auto text = [&](const char* key) {
+    const Value& value = sidecar.Get(key);
+    return value.IsString() ? value.AsString() : std::string();
+  };
+  const std::string owner = text("url");
+  const std::string avoid = text("avoid");
+  if (!owner.empty() && owner != avoid &&
+      partial.Get("size").AsNumber() > 0) {
+    Value rest = Value::Array();
+    bool found = false;
+    for (const Value& url : urls.elements()) {
+      if (url.AsString() == owner) {
+        found = true;
+      } else {
+        rest.Push(url);
+      }
+    }
+    if (found) {
+      Value ordered = Value::Array();
+      ordered.Push(Value::String(owner));
+      for (const Value& url : rest.elements()) {
+        ordered.Push(url);
+      }
+      return ordered;
+    }
+  }
+  const std::string last = avoid.empty() ? text("slow") : avoid;
+  return last.empty() ? urls : DemoteSlowMirror(urls, last);
+}
+
 namespace {
 
 // ^[a-z][a-z0-9+.-]*:\/\/ (case-insensitive)
@@ -334,7 +368,8 @@ Value ResolveResult(const Value& rootInfo, const Value& identity) {
       if (rootResult.Get("paths").Truthy()) {
         info.Set("paths", rootResult.Get("paths"));
       }
-      if (rootResult.Get("slowSwitch").Truthy()) {
+      // false (off) must not turn into absent (on).
+      if (!rootResult.Get("slowSwitch").IsUndefined()) {
         info.Set("slowSwitch", rootResult.Get("slowSwitch"));
       }
       return info;

@@ -22,13 +22,14 @@ public class TransferMonitorTest {
         CountDownLatch aborted = new CountDownLatch(1);
         AtomicInteger aborts = new AtomicInteger();
         AtomicInteger steps = new AtomicInteger();
-        TransferMonitor monitor = TransferMonitor.start("{}", () -> {
+        TransferMonitor monitor = TransferMonitor.start("{}", 7, 0, () -> {
             aborts.incrementAndGet();
             aborted.countDown();
-        }, (policy, state, nowMs, received, remaining) -> {
+        }, (policy, state, nowMs, onDisk, received, total) -> {
             assertEquals("{}", policy);
             assertEquals(0, received);
-            assertEquals(-1, remaining);
+            assertEquals(7, onDisk);
+            assertEquals(-1, total);
             // The state comes back as returned.
             assertEquals(steps.get() == 0 ? "" : FINE, state);
             return steps.incrementAndGet() < 2 ? FINE : SLOW;
@@ -49,9 +50,9 @@ public class TransferMonitorTest {
     @Test
     public void withoutAPolicyItOnlyMeasures() throws Exception {
         for (String policy : new String[] {null, ""}) {
-            TransferMonitor monitor = TransferMonitor.start(policy, () -> {
+            TransferMonitor monitor = TransferMonitor.start(policy, 0, -1, () -> {
                 throw new AssertionError("aborted");
-            }, (p, state, nowMs, received, remaining) -> {
+            }, (p, state, nowMs, onDisk, received, total) -> {
                 throw new AssertionError("asked");
             });
             monitor.setReceived(10);
@@ -67,9 +68,9 @@ public class TransferMonitorTest {
     @Test
     public void aCoreThatFailsLeavesTheTransferAlone() throws Exception {
         AtomicInteger steps = new AtomicInteger();
-        TransferMonitor monitor = TransferMonitor.start("{}", () -> {
+        TransferMonitor monitor = TransferMonitor.start("{}", 0, -1, () -> {
             throw new AssertionError("aborted");
-        }, (policy, state, nowMs, received, remaining) -> {
+        }, (policy, state, nowMs, onDisk, received, total) -> {
             steps.incrementAndGet();
             throw new UnsatisfiedLinkError("step");
         });
@@ -83,8 +84,8 @@ public class TransferMonitorTest {
     public void aClosedMonitorNeverAborts() throws Exception {
         AtomicInteger aborts = new AtomicInteger();
         TransferMonitor monitor = TransferMonitor.start(
-            "{}", aborts::incrementAndGet,
-            (policy, state, nowMs, received, remaining) -> nowMs < 400 ? FINE : SLOW);
+            "{}", 0, -1, aborts::incrementAndGet,
+            (policy, state, nowMs, onDisk, received, total) -> nowMs < 400 ? FINE : SLOW);
         monitor.close();
         Thread.sleep(700);
         assertEquals(0, aborts.get());
@@ -93,7 +94,7 @@ public class TransferMonitorTest {
 
     @Test
     public void statsAreTakenOncePerVersion() throws Exception {
-        TransferMonitor monitor = TransferMonitor.start(null, () -> { });
+        TransferMonitor monitor = TransferMonitor.start(null, 0, -1, () -> { });
         monitor.close();
         DownloadStats.record("other", monitor, "https://o/x", true);
         for (int i = 0; i < 20; i++) {

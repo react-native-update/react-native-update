@@ -241,7 +241,25 @@ class Step {
     cursor.Set("incremental", Value::Number(DeadlineIn(kDownloadPhaseMs)));
     cursor.Set("full", Value::Number(0));
     state_.Set("cursor", std::move(cursor));
+    state_.Set("partials", event_.Get("partials"));
+    Value decision = state_.Get("decision");
+    Value attempts = Value::Array();
+    for (const Value& planned : decision.Get("attempts").elements()) {
+      attempts.Push(ContinuePartial(planned));
+    }
+    decision.Set("attempts", std::move(attempts));
+    state_.Set("decision", std::move(decision));
     NextAttempt();
+  }
+
+  // The planned strategy with the mirror first that can go on with what is
+  // already on disk.
+  Value ContinuePartial(Value planned) const {
+    const std::string strategy = planned.Get("type").AsString();
+    planned.Set("urls",
+                OrderMirrors(planned.Get("urls"),
+                             state_.Get("partials").Get(strategy)));
+    return planned;
   }
 
   // Strategies in the planned order (diff, pdiff, full), each over its
@@ -281,9 +299,9 @@ class Step {
       }
       download.Set("deadline", Value::Number(deadline));
       // Giving up on a slow mirror needs another one to turn to and happens
-      // once per round. Never during a crash hold: each launch has seconds
-      // and starts over at the first mirror, so only a partial that keeps
-      // growing (it is bound to its URL) ever completes.
+      // once per round; the downloader itself refuses when an earlier launch
+      // already switched for this archive (resume_plan.h). Never during a
+      // crash hold: each launch has seconds, too few to start over.
       const std::string policy =
           state_.Get("decision").Get("slowSwitch").AsString();
       if (!policy.empty() && url + 1 < urls.Size() &&
@@ -305,7 +323,8 @@ class Step {
   }
 
   // The mirror given up as too slow goes last from here on: again after the
-  // rest of this strategy's list, and at the end of the later strategies'.
+  // rest of this strategy's list, and at the end of the later strategies',
+  // except where it owns the partial to continue.
   void DemoteMirror(size_t attempt, size_t url) {
     Value decision = state_.Get("decision");
     const Value& attempts = decision.Get("attempts");
@@ -320,6 +339,7 @@ class Step {
       } else if (i > attempt) {
         planned.Set("urls", DemoteSlowMirror(planned.Get("urls"),
                                              slowUrl.AsString()));
+        planned = ContinuePartial(std::move(planned));
       }
       demoted.Push(std::move(planned));
     }

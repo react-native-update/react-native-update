@@ -213,26 +213,31 @@ interface NativePatchCoreBindings {
     url: string,
     partialSize: number,
   ): string;
-  /** 要写入的 sidecar 文本:本次响应的验证器,缺失时沿用上一份;total>0 才记。 */
+  /**
+   * 要写入的 sidecar 文本:本次响应的验证器,缺失时沿用上一份;total>0 才记。
+   * givenUp:这条线路刚因太慢被放弃,原样保留上一份并记下这件事。
+   */
   resumeSidecar(
     url: string,
     etag: string,
     lastModified: string,
     previousSidecar: string,
     total: number,
+    givenUp: boolean,
   ): string;
 
   /**
    * 是否因为太慢放弃当前线路(cpp/patch_core/slow_transfer.h,与 Android/iOS
    * 共用):定时调用,返回下一个状态(JSON 文本),其 "slow" 为 true 时应中断。
-   * remaining 为 -1 表示总长未知。
+   * onDisk 是本次请求续传的起点,total 是整个归档的大小(-1 表示未知)。
    */
   slowTransferStep(
     policy: string,
     state: string,
     nowMs: number,
+    onDisk: number,
     received: number,
-    remaining: number,
+    total: number,
   ): string;
 
   // 落盘布局迁移(cpp/patch_core/stored_items.h,与 Android/iOS 共用):

@@ -30,14 +30,16 @@ int main(int argc, char** argv) {
     const std::string policy_text =
         policy.IsString() ? policy.AsString() : flowjson::Stringify(policy);
     const double total = c.Get("total").AsNumber();
+    const flowjson::Value& kept = c.Get("onDisk");
+    const double on_disk = kept.IsNumber() ? kept.AsNumber() : 0;
     double now = 1000000;
     double received = 0;
     double slow_at = -1;
     std::string state;
     const double start = now;
     const auto step = [&] {
-      state = pushy::slow::StepJson(policy_text, state, now, received,
-                                    total < 0 ? -1 : total - received);
+      state = pushy::slow::StepJson(policy_text, state, now, on_disk,
+                                    received, total);
       const flowjson::Value parsed = flowjson::Parse(state, &ok);
       if (!ok || !parsed.Get("slow").IsBool()) {
         std::fprintf(stderr, "[FAIL] %s: bad state %s\n",
@@ -71,7 +73,7 @@ int main(int argc, char** argv) {
   }
   // A state that is not one starts over instead of failing the transfer.
   const flowjson::Value fresh =
-      flowjson::Parse(pushy::slow::StepJson("{}", "garbage", 5, 0, -1), &ok);
+      flowjson::Parse(pushy::slow::StepJson("{}", "garbage", 5, 0, 0, -1), &ok);
   if (!ok || fresh.Get("slow").AsBool() || fresh.Get("start").AsNumber() != 5) {
     std::fprintf(stderr, "[FAIL] a garbage state does not start over\n");
     ++failures;

@@ -24,6 +24,7 @@ import {
   joinUrls,
   murmurhash3_32_gc,
   orderEndpointCandidates,
+  orderMirrors,
   resolveCheckResult,
   shouldActivateAfterDownload,
   slowSwitchPolicy,
@@ -35,6 +36,7 @@ const impls: Record<string, (...args: any[]) => any> = {
   isMirrorRetryableCode,
   slowSwitchPolicy,
   demoteSlowMirror,
+  orderMirrors,
   joinUrls,
   orderEndpointCandidates,
   buildCheckRequestBody,
@@ -124,10 +126,39 @@ export const buildVectors = (): FlowVector[] => {
   add('demoteSlowMirror', mirrors, 'https://b.x/other');
   add('demoteSlowMirror', mirrors, 'https://c.x');
   add('demoteSlowMirror', mirrors, 'https://d.x/1');
-  add('demoteSlowMirror', ['https://a.x/p/1', 'https://a.x/q/1'], 'https://a.x/q/1');
+  add(
+    'demoteSlowMirror',
+    ['https://a.x/p/1', 'https://a.x/q/1'],
+    'https://a.x/q/1'
+  );
   add('demoteSlowMirror', ['https://a.x:8/1', 'a.x/1'], 'https://a.x/1');
-  add('demoteSlowMirror', ['https://u:p@a.x/1', 'https://b.x/1'], 'https://a.x/1');
+  add(
+    'demoteSlowMirror',
+    ['https://u:p@a.x/1', 'https://b.x/1'],
+    'https://a.x/1'
+  );
   add('demoteSlowMirror', [], 'https://a.x/1');
+
+  // orderMirrors — continue a partial where it came from
+  const [a, b, c] = ['https://a.x/1', 'https://b.x/1', 'https://c.x/1'];
+  for (const [sidecar, size] of [
+    [{ url: b }, 10],
+    [{ url: b }, 0],
+    [{ url: 'https://gone.x/1' }, 10],
+    [{ url: b, slow: a }, 10],
+    [{ url: b, slow: a, avoid: b }, 10],
+    [{ url: '', slow: a }, 0],
+    [{ url: '', slow: a, avoid: b }, 0],
+    [{ url: 'https://gone.x/1', slow: 'https://gone.x/1' }, 10],
+    [{ url: 7, slow: {}, avoid: null }, 10],
+  ] as [unknown, number][]) {
+    add('orderMirrors', [a, b, c], { sidecar: JSON.stringify(sidecar), size });
+  }
+  for (const sidecar of ['', 'garbage', '[]', 'null', '"x"']) {
+    add('orderMirrors', [a, b, c], { sidecar, size: 10 });
+  }
+  add('orderMirrors', [a, b, c], {});
+  add('orderMirrors', [], { sidecar: JSON.stringify({ url: b }), size: 10 });
 
   // isInRollout — boundaries around murmur('test1') % 100 === 62
   add('isInRollout', 63, 'test1');
@@ -302,6 +333,12 @@ export const buildVectors = (): FlowVector[] => {
   add(
     'resolveCheckResult',
     { ...root, slowSwitch: { minKbps: 500 }, expVersion: gray(62) },
+    identity
+  );
+  // off in its shortest form stays off for a rollout target
+  add(
+    'resolveCheckResult',
+    { ...root, slowSwitch: false, expVersion: gray(63) },
     identity
   );
   // in-rollout target without root paths: nothing inherited

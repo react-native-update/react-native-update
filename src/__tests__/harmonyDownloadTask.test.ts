@@ -36,7 +36,13 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
    * One transfer against a scripted http request and an in-memory file. The
    * monitor is scripted too: `giveUp` is the shared core's verdict.
    */
-  const transfer = (slowSwitch: string) => {
+  const transfer = (
+    slowSwitch: string,
+    plan: Record<string, unknown> = { action: 'fresh' },
+    decision: Record<string, unknown> = {}
+  ) => {
+    const sidecars: string[] = [];
+    let monitored: unknown[] = [];
     const handlers = new Map<string, (data?: any) => void>();
     const written: number[] = [];
     const recorded: any[] = [];
@@ -80,11 +86,13 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
         received = 0;
         constructor(
           readonly policy: string,
-          onSlow: () => void
+          onSlow: () => void,
+          ...archive: number[]
         ) {
+          monitored = [policy, ...archive];
           giveUp = onSlow;
         }
-        setTotal() {}
+        setArchive() {}
         addReceived(bytes: number) {
           this.received += bytes;
         }
@@ -94,10 +102,17 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
         }
       },
       NativePatchCore: {
-        resumePlanRequest: () => '{"action":"fresh"}',
+        resumePlanRequest: () => JSON.stringify(plan),
         resumeClassifyResponse: () =>
-          '{"action":"write","total":100,"base":0,"append":false}',
-        resumeSidecar: () => '',
+          JSON.stringify({
+            action: 'write',
+            total: 100,
+            base: 0,
+            append: false,
+            persistSidecar: true,
+            ...decision,
+          }),
+        resumeSidecar: (...args: unknown[]) => JSON.stringify(args),
         planFreeSpaceProbe: () => ({
           probe: false,
           reserve: 0,
@@ -127,9 +142,13 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
     Object.assign(task, {
       onProgressUpdate() {},
       ensureParentDirectory: async () => {},
-      deleteResumeSidecar: async () => {},
-      writeSidecarText: async () => {},
-      readSidecarText: async () => '',
+      deleteResumeSidecar: async () => {
+        sidecars.push('');
+      },
+      writeSidecarText: async (_file: string, text: string) => {
+        sidecars.push(text);
+      },
+      readSidecarText: async () => sidecars.at(-1) ?? 'old',
     });
     const params = Object.assign(new DownloadTaskParams(), {
       url: 'https://a.example.com/x',
@@ -137,12 +156,14 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
       targetFile: '/f',
       slowSwitch,
     });
-    const result = task.transferArchive(params, false).then(
-      () => 'done',
+    const result = task.transferArchive(params).then(
+      (outcome: unknown) => outcome,
       (error: any) => error.code
     );
     return {
       result,
+      sidecars,
+      monitored: () => monitored,
       written,
       recorded,
       respond: (code: number) => respond(code),
@@ -188,6 +209,52 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
     expect(await run.result).toBe('DOWNLOAD_SLOW');
     expect(run.written).toEqual([10]);
     expect(run.isClosed()).toBe(true);
+  });
+
+  test('the give-up is recorded in the sidecar before the next mirror starts', async () => {
+    const run = transfer('{}');
+    await settle();
+    run.respond(200);
+    await settle();
+    run.giveUp();
+    expect(await run.result).toBe('DOWNLOAD_SLOW');
+    const url = 'https://a.example.com/x';
+    // Dropped for the fresh request, written for the response, then kept as
+    // it was with givenUp.
+    const persisted = JSON.stringify([url, '', '', '', 100, false]);
+    expect(run.sidecars).toEqual([
+      '',
+      persisted,
+      JSON.stringify([url, '', '', persisted, 0, true]),
+    ]);
+  });
+
+  test('after an earlier switch no mirror is given up, and the record is kept', async () => {
+    const run = transfer(
+      '{}',
+      { action: 'fresh', slowSwitched: true, sidecar: 'marker' },
+      { sidecar: 'marker2' }
+    );
+    await settle();
+    expect(run.monitored()).toEqual(['', 0, -1]);
+    expect(run.sidecars).toEqual(['marker']);
+    run.respond(200);
+    await settle();
+    expect(JSON.parse(run.sidecars[1])[3]).toBe('marker2');
+    run.end();
+    await run.result;
+  });
+
+  test('a resumed transfer is judged with the bytes on disk; a restart keeps the record', async () => {
+    const run = transfer(
+      '{}',
+      { action: 'resume', offset: 60, total: 100, headers: {} },
+      { action: 'restart', sidecar: 'marker' }
+    );
+    await settle();
+    expect(run.monitored()).toEqual(['{}', 60, 100]);
+    run.respond(416);
+    expect(await run.result).toEqual({ staleRange: 'marker' });
   });
 
   test('a finished transfer is unaffected', async () => {

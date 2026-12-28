@@ -31,7 +31,6 @@ export class TransferMonitor {
   private readonly startMs = monotonicNowMs();
   private firstByteMs = -1;
   private received = 0;
-  private total = -1;
   private state = '';
   private slow = false;
   private timer: number | null = null;
@@ -39,6 +38,10 @@ export class TransferMonitor {
   constructor(
     private readonly policy: string,
     private readonly onSlow: () => void,
+    // 本次请求续传的起点与整个归档的大小(-1 表示未知);响应到达后由
+    // setArchive 更正。
+    private onDisk: number = 0,
+    private total: number = -1,
   ) {
     if (policy) {
       this.tick();
@@ -52,8 +55,9 @@ export class TransferMonitor {
         this.policy,
         this.state,
         monotonicNowMs(),
+        this.onDisk,
         this.received,
-        this.total < 0 ? -1 : Math.max(0, this.total - this.received),
+        this.total,
       );
       if ((JSON.parse(this.state) as { slow?: boolean }).slow !== true) {
         return;
@@ -69,9 +73,10 @@ export class TransferMonitor {
     this.onSlow();
   }
 
-  /** 本次响应体的长度;-1 表示未知。 */
-  setTotal(bytes: number): void {
-    this.total = bytes;
+  /** 响应确定下来的续传起点与总大小(0 表示未知)。 */
+  setArchive(onDisk: number, total: number): void {
+    this.onDisk = onDisk;
+    this.total = total > 0 ? total : -1;
   }
 
   addReceived(bytes: number): void {

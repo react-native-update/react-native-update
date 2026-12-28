@@ -20,6 +20,8 @@ import {
   type DownloadPlan,
   type DownloadStrategyType,
   isMirrorRetryableCode,
+  orderMirrors,
+  type PartialDownload,
   slowSwitchPolicy,
 } from './updateFlowCore';
 import { computeProgress, log, testUrls, warn } from './utils';
@@ -137,6 +139,27 @@ export class Downloader {
       push(url);
     }
     return ordered;
+  };
+
+  /**
+   * What earlier downloads left of each strategy's archive. Empty on older
+   * native modules, which always start over at the first mirror.
+   */
+  private partialDownloads = async (
+    hash: string
+  ): Promise<Partial<Record<DownloadStrategyType, PartialDownload>>> => {
+    const getPartials = nativeMethod('getPartialDownloads');
+    if (!getPartials) {
+      return {};
+    }
+    try {
+      return Object(
+        JSON.parse(await getPartials({ hash, originHash: currentVersion }))
+      );
+    } catch (e: any) {
+      log('getPartialDownloads failed:', e?.message || e);
+      return {};
+    }
   };
 
   /** Sends what the native side measured for this update, if asked to. */
@@ -271,7 +294,8 @@ export class Downloader {
     // (cpp/update_flow_core/round_engine.cpp): only while another mirror
     // follows, and once per update, retries and strategies included. '' when
     // the native side cannot do it or the server turned it off; mirrors are
-    // then probed as they always were.
+    // then probed as they always were. Across launches it is the native
+    // downloader that allows only one per archive (resume_plan.h).
     const slowSwitch =
       supportedSlowSwitchVersion >= 1 ? slowSwitchPolicy(updateInfo) : '';
     let slowUrl = '';
@@ -282,6 +306,7 @@ export class Downloader {
     // winner that failed its download is demoted to the back for the next
     // attempt (every mirror is tried on every attempt anyway).
     const rankedUrls = new Map<DownloadStrategyType, string[]>();
+    const partials = await this.partialDownloads(hash);
     const errorKeys = {
       diff: 'error_diff_failed',
       pdiff: 'error_pdiff_failed',
@@ -325,14 +350,15 @@ export class Downloader {
           // the native cold-start path already behaves this way.
           let orderedUrls = rankedUrls.get(type);
           if (!orderedUrls) {
+            const mirrors =
+              slowUrl && urls ? demoteSlowMirror(urls, slowUrl) : urls;
             orderedUrls = await this.rankDownloadUrls(
-              urls,
+              mirrors && orderMirrors(mirrors, partials[type]),
               !slowSwitch,
               redirects
             );
             rankedUrls.set(type, orderedUrls);
-          }
-          if (slowUrl) {
+          } else if (slowUrl) {
             orderedUrls = demoteSlowMirror(orderedUrls, slowUrl);
           }
           const queue = [...orderedUrls];

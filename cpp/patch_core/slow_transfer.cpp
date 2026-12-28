@@ -31,7 +31,7 @@ Value Sample(double at, double received) {
 
 std::string StepJson(const std::string& policy_text,
                      const std::string& state_text, double now,
-                     double received, double remaining) {
+                     double on_disk, double received, double total) {
   if (policy_text.empty()) {
     return "{\"slow\":false}";
   }
@@ -46,6 +46,9 @@ std::string StepJson(const std::string& policy_text,
   if (unwatched) {
     start += gap;
   }
+
+  const double here = on_disk + received;
+  const bool too_much_to_drop = total > 0 ? here * 2 >= total : on_disk > 0;
 
   const double window = Positive(policy.Get("windowMs"), kDefaultWindowMs);
   bool slow = false;
@@ -68,20 +71,20 @@ std::string StepJson(const std::string& policy_text,
     const double span = now - samples.At(0).At(0).AsNumber();
     if (span >= window) {
       const double bytes = received - samples.At(0).At(1).AsNumber();
-      const double kbps = bytes * 8 / span;
-      if (kbps < Positive(policy.Get("minKbps"), kDefaultMinKbps)) {
-        slow = remaining < 0 ? bytes <= 0
-                             : remaining > 0 &&
-                                   (bytes <= 0 ||
-                                    remaining / bytes * span >
-                                        Positive(policy.Get("minRemainingMs"),
-                                                 kDefaultMinRemainingMs));
-      }
+      const double min_kbps =
+          Positive(policy.Get("minKbps"), kDefaultMinKbps);
+      // Bytes * 8 / kbps is milliseconds.
+      slow = bytes <= 0 ||
+             (total > 0 && bytes * 8 / span < min_kbps &&
+              (total - here) / bytes * span >
+                  total * 8 / min_kbps +
+                      Positive(policy.Get("minRemainingMs"),
+                               kDefaultMinRemainingMs));
     }
   }
 
   Value state = Value::Object();
-  state.Set("slow", Value::Bool(slow));
+  state.Set("slow", Value::Bool(slow && !too_much_to_drop));
   state.Set("start", Value::Number(start));
   state.Set("last", Value::Number(now));
   state.Set("samples", std::move(samples));

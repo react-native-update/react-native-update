@@ -31,6 +31,19 @@ c++ \
   "$ROOT_DIR/cpp/update_flow_core/tests/native-round-vectors.json" \
   "$ROOT_DIR/cpp/update_flow_core/tests/round-engine-vectors.json"
 
+# Updates over several killed launches: the engine together with the resume and
+# slow-mirror decisions of cpp/patch_core.
+c++ \
+  -std=c++17 \
+  $CORE_WARNINGS \
+  $SANITIZE_FLAGS \
+  "$ROOT_DIR"/cpp/update_flow_core/*.cpp \
+  "$ROOT_DIR/cpp/patch_core/resume_plan.cpp" \
+  "$ROOT_DIR/cpp/patch_core/slow_transfer.cpp" \
+  "$ROOT_DIR/cpp/update_flow_core/tests/cross_launch_test.cpp" \
+  -o "$BUILD_DIR/cross_launch_test"
+"$BUILD_DIR/cross_launch_test"
+
 # Opt-in libFuzzer run of the JSON parser + decision pipeline (raw server
 # bytes): FUZZ=1 bun run test:flow-core.
 if cpp_test_fuzz_compiler; then

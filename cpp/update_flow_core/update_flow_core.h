@@ -45,6 +45,12 @@ std::string SlowSwitchPolicy(const flowjson::Value& info);
 flowjson::Value DemoteSlowMirror(const flowjson::Value& urls,
                                  const std::string& slowUrl);
 
+// The mirrors of one artifact in the order to try them, given what an earlier
+// launch left of it: partial is {sidecar, size}, anything else when there is
+// nothing (orderMirrors).
+flowjson::Value OrderMirrors(const flowjson::Value& urls,
+                             const flowjson::Value& partial);
+
 // paths × fileName -> candidate URL array; Undefined when fileName is falsy
 // (mirrors joinUrls returning undefined without a file name).
 flowjson::Value JoinUrls(const flowjson::Value& paths,

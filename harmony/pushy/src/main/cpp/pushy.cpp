@@ -1485,35 +1485,43 @@ static napi_value ResumeClassifyResponse(napi_env env, napi_callback_info info) 
                             static_cast<long long>(partial_size)));
 }
 
-// sidecar(url, etag, lastModified, previousSidecar, total)
+// sidecar(url, etag, lastModified, previousSidecar, total, givenUp)
 static napi_value ResumeSidecar(napi_env env, napi_callback_info info) {
-  napi_value args[5] = {};
-  std::string text[5];
+  napi_value args[6] = {};
+  std::string text[6];
   double total = 0;
-  if (!GetFlowArgs(env, info, "resumeSidecar", 5, 0b01111, args, text) ||
+  bool given_up = false;
+  if (!GetFlowArgs(env, info, "resumeSidecar", 6, 0b001111, args, text) ||
       !GetFlowNumber(env, args[4], "resumeSidecar", &total)) {
     return nullptr;
   }
-  return NewString(env, pushy::resume::SidecarJson(text[0], text[1], text[2], text[3],
-                                                   static_cast<long long>(total)));
-}
-
-// slowTransferStep(policy, state, nowMs, received, remaining) -> the next
-// state (patch_core/slow_transfer.h).
-static napi_value SlowTransferStep(napi_env env, napi_callback_info info) {
-  napi_value args[5] = {};
-  std::string text[5];
-  double now_ms = 0;
-  double received = 0;
-  double remaining = 0;
-  if (!GetFlowArgs(env, info, "slowTransferStep", 5, 0b00011, args, text) ||
-      !GetFlowNumber(env, args[2], "slowTransferStep", &now_ms) ||
-      !GetFlowNumber(env, args[3], "slowTransferStep", &received) ||
-      !GetFlowNumber(env, args[4], "slowTransferStep", &remaining)) {
+  if (napi_get_value_bool(env, args[5], &given_up) != napi_ok) {
+    napi_throw_type_error(env, nullptr, "resumeSidecar expects a boolean");
     return nullptr;
   }
-  return NewString(env, pushy::slow::StepJson(text[0], text[1], now_ms, received,
-                                              remaining));
+  return NewString(env, pushy::resume::SidecarJson(text[0], text[1], text[2], text[3],
+                                                   static_cast<long long>(total),
+                                                   given_up));
+}
+
+// slowTransferStep(policy, state, nowMs, onDisk, received, total) -> the next
+// state (patch_core/slow_transfer.h).
+static napi_value SlowTransferStep(napi_env env, napi_callback_info info) {
+  napi_value args[6] = {};
+  std::string text[6];
+  double now_ms = 0;
+  double on_disk = 0;
+  double received = 0;
+  double total = 0;
+  if (!GetFlowArgs(env, info, "slowTransferStep", 6, 0b000011, args, text) ||
+      !GetFlowNumber(env, args[2], "slowTransferStep", &now_ms) ||
+      !GetFlowNumber(env, args[3], "slowTransferStep", &on_disk) ||
+      !GetFlowNumber(env, args[4], "slowTransferStep", &received) ||
+      !GetFlowNumber(env, args[5], "slowTransferStep", &total)) {
+    return nullptr;
+  }
+  return NewString(env, pushy::slow::StepJson(text[0], text[1], now_ms, on_disk,
+                                              received, total));
 }
 
 // migrateStoredItems(legacyLayout, legacy[], current[]) -> plan JSON

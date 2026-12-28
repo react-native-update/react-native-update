@@ -15,6 +15,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.concurrent.Executor;
+import org.json.JSONObject;
 
 public class UpdateContext {
     // The one place that loads librnpushy.so (see NativeCore).
@@ -364,7 +365,7 @@ public class UpdateContext {
         DownloadTaskParams params = downloadParams(
             DownloadTaskParams.TASK_TYPE_PATCH_FULL, url, hash, listener, deadlineNanos,
             slowSwitch);
-        params.targetFile = new File(rootDir, hash + ".ppk");
+        params.targetFile = fullArchive(hash);
         params.unzipDirectory = new File(rootDir, hash);
         enqueue(params);
         return params;
@@ -392,7 +393,7 @@ public class UpdateContext {
         DownloadTaskParams params = downloadParams(
             DownloadTaskParams.TASK_TYPE_PATCH_FROM_APK, url, hash, listener, deadlineNanos,
             slowSwitch);
-        params.targetFile = new File(rootDir, hash + Texts.PACKAGE_DELTA_SUFFIX);
+        params.targetFile = packageDeltaArchive(hash);
         params.unzipDirectory = new File(rootDir, hash);
         enqueue(params);
         return params;
@@ -414,11 +415,46 @@ public class UpdateContext {
             DownloadTaskParams.TASK_TYPE_PATCH_FROM_PPK, url, hash, listener, deadlineNanos,
             slowSwitch);
         params.originHash = originHash;
-        params.targetFile = new File(rootDir, originHash + "-" + hash + Texts.PPK_DELTA_SUFFIX);
+        params.targetFile = ppkDeltaArchive(originHash, hash);
         params.unzipDirectory = new File(rootDir, hash);
         params.originDirectory = new File(rootDir, originHash);
         enqueue(params);
         return params;
+    }
+
+    private File fullArchive(String hash) {
+        return new File(rootDir, hash + ".ppk");
+    }
+
+    private File packageDeltaArchive(String hash) {
+        return new File(rootDir, hash + Texts.PACKAGE_DELTA_SUFFIX);
+    }
+
+    private File ppkDeltaArchive(String originHash, String hash) {
+        return new File(rootDir, originHash + "-" + hash + Texts.PPK_DELTA_SUFFIX);
+    }
+
+    /**
+     * What earlier downloads left of a version's archives, per strategy:
+     * {"diff": {sidecar, size}, "pdiff": ..., "full": ...}, the ones without a
+     * sidecar left out. Only orders mirrors, so a failure means "nothing".
+     */
+    JSONObject partialDownloads(String hash, @Nullable String originHash) {
+        JSONObject partials = new JSONObject();
+        if (!UpdateFileUtils.isSafePathComponent(hash)) {
+            return partials;
+        }
+        try {
+            if (UpdateFileUtils.isSafePathComponent(originHash)) {
+                partials.putOpt(
+                    "diff", DownloadTask.partialDownload(ppkDeltaArchive(originHash, hash)));
+            }
+            partials.putOpt("pdiff", DownloadTask.partialDownload(packageDeltaArchive(hash)));
+            partials.putOpt("full", DownloadTask.partialDownload(fullArchive(hash)));
+        } catch (Throwable e) {
+            Log.w(Texts.LOG_TAG, "Failed to read partial downloads: " + e);
+        }
+        return partials;
     }
 
     private StateCoreResult getStateSnapshot() {

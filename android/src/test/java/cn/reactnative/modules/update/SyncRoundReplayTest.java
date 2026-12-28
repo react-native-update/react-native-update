@@ -40,7 +40,7 @@ public class SyncRoundReplayTest {
     // clock reads the vector's). crashHold is compared separately: the
     // vectors carry it once, Android repeats it on every later event.
     private static final List<String> ANSWER_FIELDS = Arrays.asList(
-        "type", "text", "installed", "ok", "code", "timedOut", "reason", "error",
+        "type", "text", "installed", "partials", "ok", "code", "timedOut", "reason", "error",
         "activated", "now");
 
     private static JSONObject vectors;
@@ -300,6 +300,11 @@ public class SyncRoundReplayTest {
         @Override
         public boolean hasCompletedVersion(String hash) {
             return expected().optBoolean("installed");
+        }
+
+        @Override
+        public JSONObject partialDownloads(String hash) {
+            return expected().optJSONObject("partials");
         }
 
         @Override

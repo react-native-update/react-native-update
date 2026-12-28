@@ -128,6 +128,17 @@ static BOOL PushyHasCompletedVersionAtPath(NSString *versionDir, NSString *hash)
     io.push_back("installed " + Text(versionDir) + " " + Text(hash));
     return Expected().Get("installed").Truthy();
 }
+static NSDictionary *PushyPartialDownloads(NSString *hash) {
+    const std::string text = flowjson::Stringify(Expected().Get("partials"));
+    id partials = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:text.data()
+                                                                         length:text.size()]
+                                                  options:0
+                                                    error:nil];
+    return [partials isKindOfClass:[NSDictionary class]] ? partials : @{};
+}
+static NSString *PushyJsonString(id object) {
+    return @(SortedJson(object).c_str());
+}
 static NSString *PushyHttpRequest(NSString *url, NSString *method, NSString *body,
                                   NSTimeInterval timeout, NSTimeInterval callTimeout) {
     io.push_back("http " + Text(url) + " " + Text(method) + " " + Text(body) + " " +

@@ -47,7 +47,10 @@ constexpr double kQueryCallTimeoutMs = 15 * 1000;
 //   env        env: the launch as native_round.h describes it
 //   http       text: the response body (absent when the request failed),
 //              at: wall-clock seconds the response arrived
-//   installed  installed: a complete install of the hash is already on disk
+//   installed  installed: a complete install of the hash is already on disk;
+//              partials: what earlier launches left of its archives, per
+//              strategy: {"diff": {sidecar, size}, ...}, the sidecar's text
+//              and the archive's bytes (absent = nothing)
 //   download   ok; code: the failure's error code; timedOut: the attempt
 //              outlived its deadline
 //   committed  ok: the commit landed; when false, reason names the

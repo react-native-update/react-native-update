@@ -245,7 +245,8 @@
           "Range": "bytes=100-",
           "Accept-Encoding": "identity",
           "If-Range": "\"e1\""
-        }
+        },
+        "total": 200
       }
     },
     {
@@ -259,7 +260,8 @@
           "Range": "bytes=100-",
           "Accept-Encoding": "identity",
           "If-Range": "Mon, 01 Jan 2026 00:00:00 GMT"
-        }
+        },
+        "total": 200
       }
     },
     {
@@ -300,6 +302,41 @@
           "Range": "bytes=50-",
           "Accept-Encoding": "identity"
         }
+      }
+    },
+    {
+      "name": "a spent switch is announced to the mirror that owns the partial",
+      "sidecar": "{\"url\":\"https://cdn.example.com/a.ppk\",\"total\":200,\"slow\":\"https://other/x\"}",
+      "size": 100,
+      "expected": {
+        "action": "resume",
+        "offset": 100,
+        "total": 200,
+        "slowSwitched": true,
+        "headers": {
+          "Range": "bytes=100-",
+          "Accept-Encoding": "identity"
+        }
+      }
+    },
+    {
+      "name": "a spent switch survives starting over at another mirror",
+      "sidecar": "{\"url\":\"https://other/x\",\"etag\":\"\\\"e\\\"\",\"total\":200,\"slow\":\"https://other/x\"}",
+      "size": 100,
+      "expected": {
+        "action": "fresh",
+        "slowSwitched": true,
+        "sidecar": "{\"url\":\"\",\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}"
+      }
+    },
+    {
+      "name": "a spent switch without a partial",
+      "sidecar": "{\"url\":\"\",\"slow\":\"https://other/x\"}",
+      "size": 0,
+      "expected": {
+        "action": "fresh",
+        "slowSwitched": true,
+        "sidecar": "{\"url\":\"\",\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}"
       }
     }
   ],
@@ -552,6 +589,96 @@
         "persistSidecar": true
       },
       "contentEncoding": ""
+    },
+    {
+      "name": "a spent switch survives a restart",
+      "status": 416,
+      "offset": 100,
+      "sidecar": "{\"url\":\"https://cdn.example.com/a.ppk\",\"etag\":\"\\\"e\\\"\",\"total\":200,\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}",
+      "size": 100,
+      "expected": {
+        "action": "restart",
+        "sidecar": "{\"url\":\"\",\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}"
+      },
+      "contentRange": "",
+      "contentEncoding": "",
+      "contentLength": -1
+    },
+    {
+      "name": "an honoured range: this mirror can go on",
+      "status": 206,
+      "offset": 100,
+      "sidecar": "{\"url\":\"https://cdn.example.com/a.ppk\",\"etag\":\"\\\"e\\\"\",\"total\":200,\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}",
+      "size": 100,
+      "expected": {
+        "action": "write",
+        "append": true,
+        "base": 100,
+        "total": 200,
+        "encoded": false,
+        "persistSidecar": true,
+        "sidecar": "{\"url\":\"https://cdn.example.com/a.ppk\",\"etag\":\"\\\"e\\\"\",\"total\":200,\"slow\":\"https://other/x\"}"
+      },
+      "contentRange": "bytes 100-199/200",
+      "contentEncoding": "",
+      "contentLength": 100
+    },
+    {
+      "name": "a range answered with the whole file: avoid this mirror",
+      "status": 200,
+      "offset": 100,
+      "sidecar": "{\"url\":\"https://cdn.example.com/a.ppk\",\"etag\":\"\\\"e\\\"\",\"total\":200,\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}",
+      "size": 100,
+      "expected": {
+        "action": "write",
+        "append": false,
+        "base": 0,
+        "total": 200,
+        "encoded": false,
+        "persistSidecar": true,
+        "sidecar": "{\"url\":\"https://cdn.example.com/a.ppk\",\"etag\":\"\\\"e\\\"\",\"total\":200,\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}"
+      },
+      "contentRange": "",
+      "contentEncoding": "",
+      "contentLength": 200
+    },
+    {
+      "name": "a fresh download after the switch",
+      "status": 200,
+      "offset": 0,
+      "sidecar": "{\"url\":\"\",\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}",
+      "size": 0,
+      "expected": {
+        "action": "write",
+        "append": false,
+        "base": 0,
+        "total": 200,
+        "encoded": false,
+        "persistSidecar": true,
+        "sidecar": "{\"url\":\"https://cdn.example.com/a.ppk\",\"slow\":\"https://other/x\"}"
+      },
+      "contentRange": "",
+      "contentEncoding": "",
+      "contentLength": 200
+    },
+    {
+      "name": "encoded after the switch: nothing to resume",
+      "status": 200,
+      "offset": 0,
+      "sidecar": "{\"url\":\"\",\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}",
+      "size": 0,
+      "expected": {
+        "action": "write",
+        "append": false,
+        "base": 0,
+        "total": 0,
+        "encoded": true,
+        "persistSidecar": false,
+        "sidecar": "{\"url\":\"\",\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}"
+      },
+      "contentRange": "",
+      "contentEncoding": "gzip",
+      "contentLength": 200
     }
   ],
   "sidecar": [
@@ -601,6 +728,57 @@
         "url": "https://cdn.example.com/a.ppk",
         "etag": "\"e\""
       }
+    },
+    {
+      "name": "a spent switch carries over from any url",
+      "etag": "",
+      "lastModified": "",
+      "previous": "{\"url\":\"\",\"slow\":\"https://other/x\",\"avoid\":\"https://cdn.example.com/a.ppk\"}",
+      "total": 200,
+      "expected": {
+        "url": "https://cdn.example.com/a.ppk",
+        "total": 200,
+        "slow": "https://other/x",
+        "avoid": "https://cdn.example.com/a.ppk"
+      }
+    },
+    {
+      "name": "given up: the partial's sidecar stays and records it",
+      "etag": "",
+      "lastModified": "",
+      "previous": "{\"url\":\"https://cdn.example.com/a.ppk\",\"etag\":\"\\\"e\\\"\",\"total\":200}",
+      "total": 0,
+      "expected": {
+        "url": "https://cdn.example.com/a.ppk",
+        "etag": "\"e\"",
+        "total": 200,
+        "slow": "https://cdn.example.com/a.ppk"
+      },
+      "givenUp": true
+    },
+    {
+      "name": "given up without a sidecar: vouches for nothing",
+      "etag": "",
+      "lastModified": "",
+      "previous": "",
+      "total": 0,
+      "expected": {
+        "url": "",
+        "slow": "https://cdn.example.com/a.ppk"
+      },
+      "givenUp": true
+    },
+    {
+      "name": "given up, another url's sidecar",
+      "etag": "",
+      "lastModified": "",
+      "previous": "{\"url\":\"https://other/x\",\"etag\":\"\\\"e\\\"\",\"total\":9}",
+      "total": 0,
+      "expected": {
+        "url": "",
+        "slow": "https://cdn.example.com/a.ppk"
+      },
+      "givenUp": true
     }
   ]
 }

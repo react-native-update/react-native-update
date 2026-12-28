@@ -64,6 +64,8 @@ public abstract class NativePushySpec extends ReactContextBaseJavaModule {
 
     public abstract void getDownloadStats(String hash, Promise promise);
 
+    public abstract void getPartialDownloads(ReadableMap options, Promise promise);
+
     public abstract void downloadAndInstallApk(ReadableMap options, Promise promise);
 
     public abstract void addListener(String eventName);

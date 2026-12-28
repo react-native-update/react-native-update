@@ -19,7 +19,7 @@ final class TransferMonitor implements Closeable {
     /** SlowTransfer.step; the JVM tests have no native library. */
     interface Core {
         @Nullable
-        String step(String policy, String state, long nowMs, long received, long remaining);
+        String step(String policy, String state, long nowMs, long onDisk, long received, long total);
     }
 
     private final String policy;
@@ -29,18 +29,26 @@ final class TransferMonitor implements Closeable {
     private long firstByteNanos;
     private long endNanos;
     private long received;
-    private long total = -1;
+    private long onDisk;
+    private long total;
     private String state = "";
     private boolean slow;
     private boolean closed;
 
-    /** Starts watching; without a policy (null or empty) it only measures. */
-    static TransferMonitor start(@Nullable String policy, Runnable abort) {
-        return start(policy, abort, SlowTransfer::step);
+    /**
+     * Starts watching a request that continues from onDisk bytes of an
+     * archive of total bytes (-1 when unknown); without a policy (null or
+     * empty) it only measures.
+     */
+    static TransferMonitor start(
+        @Nullable String policy, long onDisk, long total, Runnable abort) {
+        return start(policy, onDisk, total, abort, SlowTransfer::step);
     }
 
-    static TransferMonitor start(@Nullable String policy, Runnable abort, Core core) {
+    static TransferMonitor start(
+        @Nullable String policy, long onDisk, long total, Runnable abort, Core core) {
         TransferMonitor monitor = new TransferMonitor(policy == null ? "" : policy, abort, core);
+        monitor.setArchive(onDisk, total);
         if (!monitor.policy.isEmpty()) {
             Threads.startDaemon("pushy-transfer-monitor", monitor::watch);
         }
@@ -71,7 +79,7 @@ final class TransferMonitor implements Closeable {
     private boolean tick() throws JSONException {
         String next = core.step(
             policy, state, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos),
-            received, total < 0 ? -1 : Math.max(0, total - received));
+            onDisk, received, total);
         if (next == null) {
             return false;
         }
@@ -86,9 +94,10 @@ final class TransferMonitor implements Closeable {
         return true;
     }
 
-    /** The body size of this response, -1 when unknown. */
-    synchronized void setTotal(long bytes) {
-        total = bytes;
+    /** What the response settled: the offset it continues from and the total. */
+    synchronized void setArchive(long onDiskBytes, long totalBytes) {
+        onDisk = onDiskBytes;
+        total = totalBytes > 0 ? totalBytes : -1;
     }
 
     /** Body bytes delivered so far. */

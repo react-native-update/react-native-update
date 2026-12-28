@@ -37,8 +37,8 @@ jlong ArchiveCheckEntries(JNIEnv* env, jclass, jlong archive_bytes, jobjectArray
 jlongArray ArchivePlanFreeSpaceProbe(JNIEnv* env, jclass, jlong known_total, jlong written_before, jlong chunk_bytes, jlong reserved_until);
 jstring ResumePlanRequest(JNIEnv* env, jclass, jstring sidecar, jstring url, jlong partial_size);
 jstring ResumeClassifyResponse(JNIEnv* env, jclass, jint status, jlong resume_offset, jstring content_range, jstring content_encoding, jlong content_length, jstring sidecar, jstring url, jlong partial_size);
-jstring ResumeSidecar(JNIEnv* env, jclass, jstring url, jstring etag, jstring last_modified, jstring previous_sidecar, jlong total);
-jstring SlowTransferStep(JNIEnv* env, jclass, jstring policy, jstring state, jlong now_ms, jlong received, jlong remaining);
+jstring ResumeSidecar(JNIEnv* env, jclass, jstring url, jstring etag, jstring last_modified, jstring previous_sidecar, jlong total, jboolean given_up);
+jstring SlowTransferStep(JNIEnv* env, jclass, jstring policy, jstring state, jlong now_ms, jlong on_disk, jlong received, jlong total);
 jstring StoredItemsMigrate(JNIEnv* env, jclass, jint legacy_layout, jobjectArray legacy, jobjectArray current);
 // </generated:prototypes>
 

@@ -438,6 +438,299 @@
       "expected": []
     },
     {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\"}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://b.x/1",
+        "https://a.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\"}",
+          "size": 0
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://gone.x/1\"}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\",\"slow\":\"https://a.x/1\"}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://b.x/1",
+        "https://a.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\",\"slow\":\"https://a.x/1\",\"avoid\":\"https://b.x/1\"}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://c.x/1",
+        "https://b.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"\",\"slow\":\"https://a.x/1\"}",
+          "size": 0
+        }
+      ],
+      "expected": [
+        "https://b.x/1",
+        "https://c.x/1",
+        "https://a.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"\",\"slow\":\"https://a.x/1\",\"avoid\":\"https://b.x/1\"}",
+          "size": 0
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://c.x/1",
+        "https://b.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://gone.x/1\",\"slow\":\"https://gone.x/1\"}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":7,\"slow\":{},\"avoid\":null}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "garbage",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "[]",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "null",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "\"x\"",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {}
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\"}",
+          "size": 10
+        }
+      ],
+      "expected": []
+    },
+    {
       "fn": "isInRollout",
       "args": [
         63,
@@ -1509,6 +1802,57 @@
         "slowSwitch": {
           "minKbps": 500
         }
+      }
+    },
+    {
+      "fn": "resolveCheckResult",
+      "args": [
+        {
+          "update": true,
+          "hash": "root-hash",
+          "name": "root",
+          "description": "rd",
+          "metaInfo": "rm",
+          "diff": "a.hdiff",
+          "pdiff": "b.phdiff",
+          "full": "c.ppk",
+          "paths": [
+            "cdn.example.com"
+          ],
+          "slowSwitch": false,
+          "expVersion": {
+            "name": "gray",
+            "hash": "gray-hash",
+            "description": "d",
+            "metaInfo": "m",
+            "config": {
+              "rollout": {
+                "2.3.4": 63
+              }
+            }
+          }
+        },
+        {
+          "packageVersion": "2.3.4",
+          "currentVersion": "current-hash",
+          "uuid": "test1"
+        }
+      ],
+      "expected": {
+        "update": true,
+        "name": "gray",
+        "hash": "gray-hash",
+        "description": "d",
+        "metaInfo": "m",
+        "config": {
+          "rollout": {
+            "2.3.4": 63
+          }
+        },
+        "paths": [
+          "cdn.example.com"
+        ],
+        "slowSwitch": false
       }
     },
     {

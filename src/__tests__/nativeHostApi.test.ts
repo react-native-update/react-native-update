@@ -170,6 +170,7 @@ function harness() {
     getBuildTime: () => '123',
     getBundleHash: async () => 'binary-hash',
     hasDownloadedVersion: () => state.installed,
+    partialDownloads: () => ({}),
     isStoredNativeConfig: (config: string) =>
       harmonyConfigBindings.configsEquivalent(
         config,

@@ -407,6 +407,17 @@ export class PushyTurboModule extends UITurboModule {
     return takeTransfers(hash);
   }
 
+  // 早先的下载留下的 partial(UpdateContext.partialDownloads);永不 reject。
+  async getPartialDownloads(options: {
+    hash: string;
+    originHash?: string;
+  }): Promise<string> {
+    logger.debug(TAG, ',call getPartialDownloads');
+    return JSON.stringify(
+      this.context.partialDownloads(options.hash, options.originHash ?? ''),
+    );
+  }
+
   async downloadAndInstallApk(_options: {
     url: string;
     target: string;

@@ -42,6 +42,10 @@ long long ParseDigits(const std::string& text) {
 }
 
 struct Sidecar {
+  // The mirror given up as too slow and the one that left nothing to resume,
+  // whichever url the sidecar is for; "" when none.
+  std::string slow;
+  std::string avoid;
   bool valid = false;
   std::string etag;
   std::string last_modified;
@@ -59,6 +63,12 @@ Sidecar ReadSidecar(const std::string& text, const std::string& url) {
   Value root = flowjson::Parse(text, &ok);
   if (!ok || !root.IsObject()) {
     return sidecar;
+  }
+  if (root.Get("slow").IsString()) {
+    sidecar.slow = root.Get("slow").AsString();
+  }
+  if (root.Get("avoid").IsString()) {
+    sidecar.avoid = root.Get("avoid").AsString();
   }
   const Value& url_value = root.Get("url");
   if (!url_value.IsString() || url_value.AsString() != url) {
@@ -83,6 +93,45 @@ Sidecar ReadSidecar(const std::string& text, const std::string& url) {
 }
 
 Value Number(long long n) { return Value::Number(static_cast<double>(n)); }
+
+// The sidecar as an object; url "" vouches for no partial.
+Value ToJson(const Sidecar& sidecar, const std::string& url) {
+  Value meta = Value::Object();
+  meta.Set("url", Value::String(url));
+  if (!sidecar.etag.empty()) {
+    meta.Set("etag", Value::String(sidecar.etag));
+  }
+  if (!sidecar.last_modified.empty()) {
+    meta.Set("lastModified", Value::String(sidecar.last_modified));
+  }
+  if (sidecar.total > 0) {
+    meta.Set("total", Number(sidecar.total));
+  }
+  if (!sidecar.slow.empty()) {
+    meta.Set("slow", Value::String(sidecar.slow));
+  }
+  if (!sidecar.avoid.empty()) {
+    meta.Set("avoid", Value::String(sidecar.avoid));
+  }
+  return meta;
+}
+
+// Sets the result's "sidecar" when a spent switch has to be remembered:
+// partial_url "" when no partial survives.
+void KeepSwitch(Value* result, Sidecar sidecar, const std::string& partial_url,
+                const std::string& avoid) {
+  if (sidecar.slow.empty()) {
+    return;
+  }
+  sidecar.avoid = avoid;
+  if (partial_url.empty()) {
+    sidecar.etag.clear();
+    sidecar.last_modified.clear();
+    sidecar.total = 0;
+  }
+  result->Set("sidecar",
+              Value::String(flowjson::Stringify(ToJson(sidecar, partial_url))));
+}
 
 Value Action(const char* action) {
   Value result = Value::Object();
@@ -154,11 +203,22 @@ std::string PlanRequestJson(const std::string& sidecar_text,
       }
       Value result = Action("resume");
       result.Set("offset", Number(partial_size));
+      if (sidecar.total > 0) {
+        result.Set("total", Number(sidecar.total));
+      }
+      if (!sidecar.slow.empty()) {
+        result.Set("slowSwitched", Value::Bool(true));
+      }
       result.Set("headers", headers);
       return flowjson::Stringify(result);
     }
   }
-  return flowjson::Stringify(Action("fresh"));
+  Value result = Action("fresh");
+  if (!sidecar.slow.empty()) {
+    result.Set("slowSwitched", Value::Bool(true));
+    KeepSwitch(&result, sidecar, "", url);
+  }
+  return flowjson::Stringify(result);
 }
 
 std::string ClassifyResponseJson(int status, long long resume_offset,
@@ -168,12 +228,17 @@ std::string ClassifyResponseJson(int status, long long resume_offset,
                                  const std::string& sidecar_text,
                                  const std::string& url,
                                  long long partial_size) {
+  const Sidecar sidecar = ReadSidecar(sidecar_text, url);
+  const auto restart = [&] {
+    Value result = Action("restart");
+    KeepSwitch(&result, sidecar, "", url);
+    return flowjson::Stringify(result);
+  };
   if (status == 416) {
-    const Sidecar sidecar = ReadSidecar(sidecar_text, url);
     if (sidecar.valid && sidecar.total > 0 && partial_size == sidecar.total) {
       return Complete(sidecar.total);
     }
-    return flowjson::Stringify(Action("restart"));
+    return restart();
   }
   if (status < 200 || status > 299) {
     return flowjson::Stringify(Action("httpError"));
@@ -187,7 +252,7 @@ std::string ClassifyResponseJson(int status, long long resume_offset,
     // would keep the partial and hit the same wall on every attempt.
     total = encoded ? -1 : ParseContentRangeTotal(content_range, resume_offset);
     if (total < 0) {
-      return flowjson::Stringify(Action("restart"));
+      return restart();
     }
   } else if (!encoded && content_length > 0) {
     total = content_length;
@@ -198,28 +263,31 @@ std::string ClassifyResponseJson(int status, long long resume_offset,
   result.Set("total", Number(total));
   result.Set("encoded", Value::Bool(encoded));
   result.Set("persistSidecar", Value::Bool(!encoded));
+  // What arrives now can be resumed later, unless it is encoded or this
+  // mirror just showed that it does not honour a range.
+  KeepSwitch(&result, sidecar, encoded ? "" : url,
+             encoded || (resume_offset > 0 && !append) ? url : "");
   return flowjson::Stringify(result);
 }
 
 std::string SidecarJson(const std::string& url, const std::string& etag,
                         const std::string& last_modified,
-                        const std::string& previous_sidecar, long long total) {
-  const Sidecar previous = ReadSidecar(previous_sidecar, url);
-  const std::string& kept_etag = etag.empty() ? previous.etag : etag;
-  const std::string& kept_last_modified =
-      last_modified.empty() ? previous.last_modified : last_modified;
-  Value meta = Value::Object();
-  meta.Set("url", Value::String(url));
-  if (!kept_etag.empty()) {
-    meta.Set("etag", Value::String(kept_etag));
+                        const std::string& previous_sidecar, long long total,
+                        bool given_up) {
+  Sidecar sidecar = ReadSidecar(previous_sidecar, url);
+  if (given_up) {
+    sidecar.slow = url;
+    sidecar.avoid.clear();
+    return flowjson::Stringify(ToJson(sidecar, sidecar.valid ? url : ""));
   }
-  if (!kept_last_modified.empty()) {
-    meta.Set("lastModified", Value::String(kept_last_modified));
+  if (!etag.empty()) {
+    sidecar.etag = etag;
   }
-  if (total > 0) {
-    meta.Set("total", Number(total));
+  if (!last_modified.empty()) {
+    sidecar.last_modified = last_modified;
   }
-  return flowjson::Stringify(meta);
+  sidecar.total = total;
+  return flowjson::Stringify(ToJson(sidecar, url));
 }
 
 }  // namespace resume

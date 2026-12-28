@@ -6,7 +6,7 @@ import {
   recordedBundleSha256,
   verifyInstallForActivation,
 } from './InstallRecord';
-import { DownloadTask } from './DownloadTask';
+import { DownloadTask, PartialDownload, partialDownload } from './DownloadTask';
 import common from '@ohos.app.ability.common';
 import { DownloadTaskParams } from './DownloadTaskParams';
 import { bundleManager } from '@kit.AbilityKit';
@@ -795,6 +795,42 @@ export class UpdateContext {
     return true;
   }
 
+  private fullArchive(hash: string): string {
+    return `${this.rootDir}/${hash}.ppk`;
+  }
+
+  private packageDeltaArchive(hash: string): string {
+    return `${this.rootDir}/${hash}${PACKAGE_DELTA_SUFFIX}`;
+  }
+
+  private ppkDeltaArchive(originHash: string, hash: string): string {
+    return `${this.rootDir}/${originHash}_${hash}${PPK_DELTA_SUFFIX}`;
+  }
+
+  /**
+   * 早先的下载给某个版本的各归档留下的东西,按策略:
+   * {"diff"?: {sidecar, size}, "pdiff"?, "full"?};只用于镜像排序。
+   */
+  public partialDownloads(
+    hash: string,
+    originHash: string,
+  ): Record<string, PartialDownload | undefined> {
+    try {
+      assertSafePathComponent(hash);
+      return {
+        diff: originHash
+          ? partialDownload(
+              this.ppkDeltaArchive(assertSafePathComponent(originHash), hash),
+            )
+          : undefined,
+        pdiff: partialDownload(this.packageDeltaArchive(hash)),
+        full: partialDownload(this.fullArchive(hash)),
+      };
+    } catch (e) {
+      return {};
+    }
+  }
+
   public async downloadFullUpdate(
     url: string,
     hash: string,
@@ -806,7 +842,7 @@ export class UpdateContext {
       url,
       hash,
     );
-    params.targetFile = `${this.rootDir}/${hash}.ppk`;
+    params.targetFile = this.fullArchive(hash);
     params.unzipDirectory = `${this.rootDir}/${hash}`;
     params.deadlineUptimeMs = deadlineUptimeMs;
     params.slowSwitch = slowSwitch;
@@ -826,7 +862,7 @@ export class UpdateContext {
       hash,
     );
     params.originHash = assertSafePathComponent(originHash);
-    params.targetFile = `${this.rootDir}/${originHash}_${hash}${PPK_DELTA_SUFFIX}`;
+    params.targetFile = this.ppkDeltaArchive(originHash, hash);
     params.unzipDirectory = `${this.rootDir}/${hash}`;
     params.originDirectory = `${this.rootDir}/${params.originHash}`;
     params.deadlineUptimeMs = deadlineUptimeMs;
@@ -845,7 +881,7 @@ export class UpdateContext {
       url,
       hash,
     );
-    params.targetFile = `${this.rootDir}/${hash}${PACKAGE_DELTA_SUFFIX}`;
+    params.targetFile = this.packageDeltaArchive(hash);
     params.unzipDirectory = `${this.rootDir}/${hash}`;
     params.deadlineUptimeMs = deadlineUptimeMs;
     params.slowSwitch = slowSwitch;

@@ -36,6 +36,7 @@ using namespace rnoh;
   X(downloadPatchFromPackage, 1, ASYNC) \
   X(downloadFullUpdate, 1, ASYNC)       \
   X(getDownloadStats, 1, ASYNC)         \
+  X(getPartialDownloads, 1, ASYNC)      \
   X(downloadAndInstallApk, 1, ASYNC)    \
   X(addListener, 1, SYNC)               \
   X(removeListeners, 1, SYNC)
