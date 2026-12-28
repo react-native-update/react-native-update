@@ -570,7 +570,6 @@ class DownloadTask implements Runnable {
         }
 
         deleteConsumedArchive();
-        deleteHeldPartial(params.targetFile);
     }
 
     private String archiveSha256() throws IOException {
@@ -653,7 +652,6 @@ class DownloadTask implements Runnable {
 
         bundledResourceCopier.copyFromResource(work, copies);
         deleteConsumedArchive();
-        deleteHeldPartial(params.targetFile);
     }
 
     private void doPatchFromPpk() throws IOException {
@@ -671,7 +669,6 @@ class DownloadTask implements Runnable {
             false
         );
         deleteConsumedArchive();
-        deleteHeldPartial(params.targetFile);
     }
 
     // Dot-named, so the selection under the versions root never picks it.
@@ -788,14 +785,17 @@ class DownloadTask implements Runnable {
                     case DownloadTaskParams.TASK_TYPE_PATCH_FULL:
                         doFullPatch();
                         promoteStaging();
+                        deleteHeldPartial(params.targetFile);
                         break;
                     case DownloadTaskParams.TASK_TYPE_PATCH_FROM_APK:
                         doPatchFromApk();
                         promoteStaging();
+                        deleteHeldPartial(params.targetFile);
                         break;
                     case DownloadTaskParams.TASK_TYPE_PATCH_FROM_PPK:
                         doPatchFromPpk();
                         promoteStaging();
+                        deleteHeldPartial(params.targetFile);
                         break;
                     case DownloadTaskParams.TASK_TYPE_CLEANUP:
                         doCleanUp();

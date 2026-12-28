@@ -397,14 +397,17 @@ export const hostOf = (url: string): string => {
 /**
  * The mirrors of one artifact after `slowUrl` was given up as too slow: those
  * on its host go last. They stay in the list because a slow mirror still
- * beats a failed update.
+ * beats a failed update. `mirrorOf` gives the configured URL of one that was
+ * redirected.
  */
-export function demoteSlowMirror(urls: string[], slowUrl: string): string[] {
+export function demoteSlowMirror(
+  urls: string[],
+  slowUrl: string,
+  mirrorOf: (url: string) => string = (url) => url
+): string[] {
   const slowHost = hostOf(slowUrl);
-  return [
-    ...urls.filter((url) => hostOf(url) !== slowHost),
-    ...urls.filter((url) => hostOf(url) === slowHost),
-  ];
+  const isSlow = (url: string) => hostOf(mirrorOf(url)) === slowHost;
+  return [...urls.filter((url) => !isSlow(url)), ...urls.filter(isSlow)];
 }
 
 /**

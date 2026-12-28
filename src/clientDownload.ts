@@ -106,22 +106,16 @@ export class Downloader {
   };
 
   /**
-   * Orders candidate mirrors for one artifact. When a slow mirror can be given
-   * up (`probe` false) the server's order stands. Otherwise a download stays
-   * with its mirror however slow it is, so a HEAD probe picks the first (its
-   * post-redirect URL, recorded in `redirects`), followed by the rest in
+   * Orders candidate mirrors for one artifact: the HEAD probe's winner first
+   * (its post-redirect URL, recorded in `redirects`), then the rest in
    * configured order. Empty when there is nothing to try.
    */
   private rankDownloadUrls = async (
     urls: string[] | undefined,
-    probe: boolean,
     redirects: Map<string, string>
   ): Promise<string[]> => {
     if (!urls?.length) {
       return [];
-    }
-    if (!probe) {
-      return [...new Set(urls)];
     }
     const winner = await testUrls(urls, undefined, (finalUrl, url) =>
       redirects.set(finalUrl, url)
@@ -270,13 +264,17 @@ export class Downloader {
     // Giving up on a slow mirror, by the native round's rule
     // (cpp/update_flow_core/round_engine.cpp): only while another mirror
     // follows, and once per update, retries and strategies included. '' when
-    // the native side cannot do it or the server turned it off; mirrors are
-    // then probed as they always were.
+    // the native side cannot do it or the server turned it off. Probing and
+    // order do not depend on it: a launch that must not switch any more has to
+    // do exactly what it did before there was switching.
     const slowSwitch =
       supportedSlowSwitchVersion >= 1 ? slowSwitchPolicy(updateInfo) : '';
-    let slowUrl = '';
-    // Probed post-redirect URL -> configured mirror URL, for the speed report.
+    // The configured URL of the mirror that was given up.
+    let slowMirror = '';
+    // Probed post-redirect URL -> configured mirror URL. The probed URL and
+    // the configured one it came from are the same mirror.
     const redirects = new Map<string, string>();
+    const mirrorOf = (url: string) => redirects.get(url) ?? url;
     // Mirror ranking per strategy, kept across retry attempts: a HEAD probe
     // runs once per strategy per download instead of once per attempt. A
     // winner that failed its download is demoted to the back for the next
@@ -325,20 +323,18 @@ export class Downloader {
           // the native cold-start path already behaves this way.
           let orderedUrls = rankedUrls.get(type);
           if (!orderedUrls) {
-            orderedUrls = await this.rankDownloadUrls(
-              urls,
-              !slowSwitch,
-              redirects
-            );
+            orderedUrls = await this.rankDownloadUrls(urls, redirects);
             rankedUrls.set(type, orderedUrls);
           }
-          if (slowUrl) {
-            orderedUrls = demoteSlowMirror(orderedUrls, slowUrl);
+          if (slowMirror) {
+            orderedUrls = demoteSlowMirror(orderedUrls, slowMirror, mirrorOf);
           }
           const queue = [...orderedUrls];
           for (let i = 0; i < queue.length; i++) {
             const url = queue[i];
-            const mayGiveUp = !!slowSwitch && !slowUrl && i + 1 < queue.length;
+            const isOther = (next: string) => mirrorOf(next) !== mirrorOf(url);
+            const rest = queue.slice(i + 1);
+            const mayGiveUp = !!slowSwitch && !slowMirror && rest.some(isOther);
             log(`downloading ${type} from ${url}`);
             try {
               await runners[type](url, mayGiveUp ? { slowSwitch } : {});
@@ -355,8 +351,14 @@ export class Downloader {
                 // Not a failure: nothing is reported for it, and the mirror
                 // stays the last resort should the others fail outright.
                 log(`${type} from ${url} is too slow, switching mirrors`);
-                slowUrl = url;
-                queue.push(url);
+                slowMirror = mirrorOf(url);
+                queue.splice(
+                  i + 1,
+                  rest.length,
+                  ...rest.filter(isOther),
+                  url,
+                  ...rest.filter((next) => !isOther(next))
+                );
                 continue;
               }
               if (url === orderedUrls[0] && orderedUrls.length > 1) {

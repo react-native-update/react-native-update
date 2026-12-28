@@ -8,7 +8,7 @@ import {
   mockPlatform,
   restoreDevAfterEach,
 } from './helpers';
-import { evalHarmonyModule } from './nativeSources';
+import { evalHarmonyModule, source, stripComments } from './nativeSources';
 import { baseReactNative } from './setup';
 
 // Slow-mirror switching on the JS side: the same rule as the native round
@@ -124,10 +124,10 @@ const setup = async (
 };
 
 describe('a native module that can give up a slow mirror', () => {
-  test('takes the server order without a HEAD probe; the last mirror is never given up', async () => {
+  test('probes as before; the last mirror is never given up', async () => {
     const { client, calls, heads } = await setup([failed, undefined]);
     expect(await client.downloadUpdate(update())).toBe('new-hash');
-    expect(heads()).toEqual([]);
+    expect(heads().map(({ url }) => url)).toEqual([`${A}/d`]);
     expect(calls).toEqual([
       ['diff', `${A}/d`, '{}'],
       ['diff', `${B}/d`, undefined],
@@ -196,18 +196,70 @@ describe('a native module that can give up a slow mirror', () => {
     ['a single mirror', { paths: [A] }],
     ['the same mirror twice', { paths: [A, A] }],
   ])('%s: never allowed to give up', async (_name, overrides) => {
-    const { client, calls, optionKeys, heads } = await setup([undefined]);
+    const { client, calls, optionKeys } = await setup([undefined]);
     await client.downloadUpdate(update(overrides));
     expect(calls).toEqual([['diff', `${A}/d`, undefined]]);
     expect(optionKeys[0]).not.toContain('slowSwitch');
-    expect(heads()).toEqual([]);
+  });
+
+  // The probe hands over the URL it was redirected to; the configured one
+  // still follows in the list.
+  const node = (url: string) => url.replace('https://', 'https://node7.');
+
+  test('a single redirecting mirror is no alternative to itself', async () => {
+    const { client, calls, optionKeys } = await setup([failed, undefined], {
+      head: (url) => ({ status: 200, url: node(url) }),
+    });
+    await client.downloadUpdate(update({ paths: [A] }));
+    expect(calls).toEqual([
+      ['diff', node(`${A}/d`), undefined],
+      ['diff', `${A}/d`, undefined],
+    ]);
+    expect(optionKeys.flat()).not.toContain('slowSwitch');
+  });
+
+  test('a redirecting mirror given up goes last under both its URLs, in later strategies too', async () => {
+    const { client, calls } = await setup(
+      [slow, failed, failed, unapplied, failed, failed, undefined],
+      {
+        head: (url) =>
+          url.startsWith(A)
+            ? { status: 503, url }
+            : { status: 200, url: node(url) },
+      }
+    );
+    await client.downloadUpdate(update());
+    expect(calls).toEqual([
+      ['diff', node(`${B}/d`), '{}'],
+      ['diff', `${A}/d`, undefined],
+      ['diff', node(`${B}/d`), undefined],
+      ['diff', `${B}/d`, undefined],
+      ['full', `${A}/f`, undefined],
+      ['full', node(`${B}/f`), undefined],
+      ['full', `${B}/f`, undefined],
+    ]);
+  });
+
+  test('the last mirror may be given up only while another one follows it', async () => {
+    // B redirects and leads, A fails: what follows is B again.
+    const { client, calls } = await setup([failed, failed, undefined], {
+      head: (url) =>
+        url.startsWith(A)
+          ? { status: 503, url }
+          : { status: 200, url: node(url) },
+    });
+    await client.downloadUpdate(update());
+    expect(calls).toEqual([
+      ['diff', node(`${B}/d`), '{}'],
+      ['diff', `${A}/d`, '{}'],
+      ['diff', `${B}/d`, undefined],
+    ]);
   });
 
   test("the server's thresholds are passed through", async () => {
     const slowSwitch = { enabled: true, firstByteMs: 2500, minKbps: 700 };
-    const { client, calls, heads } = await setup([undefined]);
+    const { client, calls } = await setup([undefined]);
     await client.downloadUpdate(update({ slowSwitch }));
-    expect(heads()).toEqual([]);
     expect(JSON.parse(String(calls[0][2]))).toEqual(slowSwitch);
   });
 });
@@ -554,4 +606,19 @@ describe('harmony TransferMonitor', () => {
     expect(takeTransfers('h')).toBe('[]');
     expect(takeTransfers('other')).toBe('[]');
   });
+});
+
+test('android drops the held partial only once the version is in place', () => {
+  const code = stripComments(
+    source(
+      'android/src/main/java/cn/reactnative/modules/update/DownloadTask.java'
+    )
+  );
+  // Before that, a death mid-install would lose what the slow mirror delivered.
+  expect(
+    code.match(
+      /do\w*Patch\w*\(\);\s*promoteStaging\(\);\s*deleteHeldPartial\(/g
+    )
+  ).toHaveLength(3);
+  expect(code.match(/(?<!void )deleteHeldPartial\(params/g)).toHaveLength(3);
 });

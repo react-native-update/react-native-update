@@ -375,6 +375,8 @@ struct World {
 };
 
 constexpr int kRandomCases = 1200;
+// Of those, how many of each seed to run.
+size_t case_limit = kRandomCases;
 constexpr unsigned kSeed = 20261228;
 
 std::vector<Case> RandomCases(unsigned seed = kSeed) {
@@ -407,6 +409,9 @@ std::vector<Case> RandomCases(unsigned seed = kSeed) {
     }
     c.seed = random() % 4 == 0 ? c.total * pick({0.1, 0.4, 0.8}) : 0;
     cases.push_back(c);
+  }
+  if (cases.size() > case_limit) {
+    cases.resize(case_limit);
   }
   return cases;
 }
@@ -527,8 +532,8 @@ void Released(const char* released_path) {
       Report(false, world, launches);
     }
   }
-  std::printf("%d scenarios with switching off, %d differ from the released "
-              "rules\n", kRandomCases, failures - failed_before);
+  std::printf("%zu scenarios with switching off, %d differ from the released "
+              "rules\n", case_limit, failures - failed_before);
 }
 
 // With switching on, at worst the launch that switched is lost from the switch
@@ -615,9 +620,13 @@ void Random() {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 2) {
-    std::fprintf(stderr, "usage: cross_launch_test <cross-launch-released.txt>\n");
+  if (argc < 2 || argc > 3) {
+    std::fprintf(stderr, "usage: cross_launch_test <cross-launch-released.txt> "
+                         "[random cases of each seed]\n");
     return 2;
+  }
+  if (argc == 3) {
+    case_limit = std::min(case_limit, static_cast<size_t>(std::stoul(argv[2])));
   }
   Handwritten();
   Released(argv[1]);

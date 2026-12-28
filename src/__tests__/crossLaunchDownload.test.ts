@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { DEFAULT_FETCH_TIMEOUT_MS, DOWNLOAD_HEDGE_DELAY_MS } from '../utils';
 import {
   createClient,
   createJsonResponse,
@@ -31,6 +32,8 @@ interface Mirror {
    * do; it serves both.
    */
   signs?: boolean;
+  /** How it answers a HEAD probe: not at all, or with an error. */
+  head?: 'silent' | 'error';
   /** In this launch every request fails, this many ms after it started. */
   failLaunch?: number;
   failAfter?: number;
@@ -49,8 +52,8 @@ interface Scenario {
   /** Switching is off from this launch on, until this launch. */
   offFrom?: number;
   offUntil?: number;
-  /** No mirror is ever slow. */
-  never?: boolean;
+  /** When the platform gives up a request without an answer. */
+  idleTimeoutMs?: number;
   /** A native module from before slow-mirror switching. */
   oldNative?: boolean;
 }
@@ -158,6 +161,13 @@ const run = async (s: Scenario, cut?: { launch: number; at: number }) => {
   };
   // DownloadTask.java / RCTPushyDownloader.mm / DownloadTask.ts in short.
   const transfer = (url: string, policy: string): string => {
+    const session =
+      cut?.launch === launch
+        ? cut.at
+        : s.sessions[Math.min(launch, s.sessions.length) - 1];
+    if (now >= session) {
+      return 'killed';
+    }
     const isSwitched = !!switched;
     if (
       held?.size &&
@@ -183,7 +193,7 @@ const run = async (s: Scenario, cut?: { launch: number; at: number }) => {
       drop();
       disk.sidecar = '';
     }
-    const watch = isSwitched || s.never ? '' : policy;
+    const watch = isSwitched ? '' : policy;
     const start = now;
     if (fails && !mirror.failAfter) {
       now += 100;
@@ -209,10 +219,6 @@ const run = async (s: Scenario, cut?: { launch: number; at: number }) => {
     }
     let received = 0;
     let state = rules.slowStep(watch, '', now, base, received, total);
-    const session =
-      cut?.launch === launch
-        ? cut.at
-        : s.sessions[Math.min(launch, s.sessions.length) - 1];
     while (now < session) {
       now += 500;
       if (mirror.kbps) {
@@ -221,7 +227,7 @@ const run = async (s: Scenario, cut?: { launch: number; at: number }) => {
         if (disk.size >= s.total) {
           return '';
         }
-      } else if (now - start >= 30000) {
+      } else if (now - start >= (s.idleTimeoutMs ?? 30000)) {
         return 'DOWNLOAD_FAILED';
       }
       if (fails && now - start >= (mirror.failAfter ?? 0)) {
@@ -261,13 +267,32 @@ const run = async (s: Scenario, cut?: { launch: number; at: number }) => {
   for (; launch <= 20; launch++) {
     now = 0;
     trace += launch > 1 ? '|' : '';
-    globalThis.fetch = mock(async (url: string) => ({
-      ...createJsonResponse({}),
-      status: 200,
-      url: (url.startsWith(A) ? s.a : s.b).signs
-        ? `${url}?sign=${++signature}`
-        : url,
-    })) as unknown as typeof fetch;
+    let silent = 0;
+    globalThis.fetch = mock(async (url: string, init: RequestInit = {}) => {
+      if (init.method !== 'HEAD') {
+        return createJsonResponse({});
+      }
+      const mirror = url.startsWith(A) ? s.a : s.b;
+      if (silent && url.startsWith(B)) {
+        now += DOWNLOAD_HEDGE_DELAY_MS;
+      }
+      if (mirror.head === 'silent') {
+        if (++silent === 2 || (url.startsWith(B) && s.a.head === 'error')) {
+          // Nobody answers: the probe ends with its last timeout.
+          now += DEFAULT_FETCH_TIMEOUT_MS;
+        }
+        return new Promise((_, reject) => {
+          init.signal?.addEventListener('abort', () =>
+            reject(new Error('aborted'))
+          );
+        });
+      }
+      return {
+        ...createJsonResponse({}),
+        status: mirror.head ? 503 : 200,
+        url: mirror.signs ? `${url}?sign=${++signature}` : url,
+      };
+    }) as unknown as typeof fetch;
     mockPlatform({ OS: 'ios', Version: 17 });
     mockI18n();
     mockCore({
@@ -440,6 +465,29 @@ describe('a JS download over several killed launches', () => {
       path: 'AB|A|A|A',
       maxWasted: 4 * MB,
     },
+    // A cannot be reached at all: the probe finds B, in every launch.
+    ...[15e3, 30e3].flatMap((idleTimeoutMs) =>
+      [
+        { sessions: [13e3], path: 'B', maxWasted: 0 },
+        { sessions: [8e3, 24e3], path: 'B|B', maxWasted: 8 * MB },
+      ].map((launches) => ({
+        name: `A unreachable for ${idleTimeoutMs / 1e3} s, B without ranges, launches of ${launches.sessions.join()}`,
+        a: { kbps: 0, head: 'silent' as const },
+        b: { kbps: 8000, ranges: false },
+        total: 10 * MB,
+        idleTimeoutMs,
+        ...launches,
+      }))
+    ),
+    {
+      name: 'B leads by its probe and is slow: A, not B under its other URL',
+      a: { kbps: 8000, head: 'error' },
+      b: { kbps: 300, signs: true },
+      total: 5 * MB,
+      sessions: [60e3],
+      path: 'BA',
+      maxWasted: 0,
+    },
     {
       name: 'switching off',
       a: slow,
@@ -476,6 +524,7 @@ describe('a JS download over several killed launches', () => {
       failLaunch: pick([0, 0, 1, 2, 3]),
       failAfter: pick([0, 2000, 12000]),
       signs: signing && pick([true, false]),
+      head: pick([undefined, undefined, 'silent', 'error']),
     });
     return Array.from({ length: count }, (_, i) => {
       const total = pick([1, 3, 8, 20]) * MB;
@@ -486,6 +535,7 @@ describe('a JS download over several killed launches', () => {
         total,
         sessions: [0, 1, 2, 3].map(() => pick([5e3, 15e3, 45e3, 90e3])),
         seed: pick([0, 0, 0.4, 0.8]) * total,
+        idleTimeoutMs: pick([15e3, 30e3]),
       };
     });
   };
@@ -505,18 +555,22 @@ describe('a JS download over several killed launches', () => {
   );
 
   // The bound of cross_launch_test.cpp: at worst the launch that switched is
-  // lost from the switch on. The reference is JS without HEAD probes too: with
-  // a policy no slow mirror ever trips.
+  // lost from the switch on. The reference is the released behavior, HEAD
+  // probes included, with that launch killed at the moment of the switch.
   test(
     'at worst the rest of the launch that switched is lost',
     async () => {
       let compared = 0;
       for (const scenario of randomScenarios(400, true)) {
         const on = await run(scenario);
+        const reference = await run({ ...scenario, off: true }, on.switched);
         if (!on.switched) {
+          expect([on.path, on.wasted]).toEqual([
+            reference.path,
+            reference.wasted,
+          ]);
           continue;
         }
-        const reference = await run({ ...scenario, never: true }, on.switched);
         if (reference.launch < Infinity) {
           compared++;
           if (on.launch > reference.launch) {

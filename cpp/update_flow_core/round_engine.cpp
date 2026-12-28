@@ -286,7 +286,7 @@ class Step {
       // growing (it is bound to its URL) ever completes.
       const std::string policy =
           state_.Get("decision").Get("slowSwitch").AsString();
-      if (!policy.empty() && url + 1 < urls.Size() &&
+      if (!policy.empty() && OtherFollows(urls, url) &&
           !cursor.Get("slowSwitched").Truthy() &&
           !state_.Get("crashHold").Truthy()) {
         download.Set("slowSwitch", Value::String(policy));
@@ -304,6 +304,17 @@ class Step {
     CommitCache("failed", "download_failed");
   }
 
+  // Whether a mirror other than urls[at] comes after it: a repeated one is no
+  // alternative to itself.
+  static bool OtherFollows(const Value& urls, size_t at) {
+    for (size_t i = at + 1; i < urls.Size(); i++) {
+      if (urls.At(i).AsString() != urls.At(at).AsString()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // The mirror given up as too slow goes last from here on: again after the
   // rest of this strategy's list, and at the end of the later strategies'.
   void DemoteMirror(size_t attempt, size_t url) {
@@ -314,9 +325,24 @@ class Step {
     for (size_t i = 0; i < attempts.Size(); i++) {
       Value planned = attempts.At(i);
       if (i == attempt) {
-        Value urls = planned.Get("urls");
-        urls.Push(slowUrl);
-        planned.Set("urls", std::move(urls));
+        // The cursor stays: what was already tried keeps its place.
+        const Value& urls = planned.Get("urls");
+        Value reordered = Value::Array();
+        for (size_t j = 0; j <= url; j++) {
+          reordered.Push(urls.At(j));
+        }
+        size_t repeats = 1;
+        for (size_t j = url + 1; j < urls.Size(); j++) {
+          if (urls.At(j).AsString() == slowUrl.AsString()) {
+            repeats++;
+          } else {
+            reordered.Push(urls.At(j));
+          }
+        }
+        for (; repeats > 0; repeats--) {
+          reordered.Push(slowUrl);
+        }
+        planned.Set("urls", std::move(reordered));
       } else if (i > attempt) {
         planned.Set("urls", DemoteSlowMirror(planned.Get("urls"),
                                              slowUrl.AsString()));

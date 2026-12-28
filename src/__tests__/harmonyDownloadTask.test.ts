@@ -39,6 +39,7 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
   const transfer = (slowSwitch: string) => {
     const handlers = new Map<string, (data?: any) => void>();
     const written: number[] = [];
+    const writes: number[] = [];
     const recorded: any[] = [];
     let respond: (code: number) => void = () => {};
     let releaseWrite: () => void = () => {};
@@ -84,13 +85,17 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
         ) {
           giveUp = onSlow;
         }
-        setArchive() {}
+        archive?: number[];
+        setArchive(onDisk: number, total: number) {
+          this.archive = [onDisk, total];
+        }
         addReceived(bytes: number) {
           this.received += bytes;
         }
         stop() {}
         finish(url: string, ok: boolean) {
-          return { url, ok, bytes: this.received, policy: this.policy };
+          const { received: bytes, policy, archive } = this;
+          return { url, ok, bytes, policy, archive };
         }
       },
       NativePatchCore: {
@@ -110,6 +115,7 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
         open: async () => ({ fd: 1 }),
         stat: async () => ({ size: 100 }),
         write: async (_fd: number, data: ArrayBuffer) => {
+          writes.push(data.byteLength);
           await new Promise<void>((resolve) => {
             releaseWrite = resolve;
           });
@@ -144,6 +150,7 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
     return {
       result,
       written,
+      writes,
       recorded,
       respond: (code: number) => respond(code),
       receive: (bytes: number) =>
@@ -186,7 +193,10 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
     run.receive(20);
     run.releaseWrite();
     expect(await run.result).toBe('DOWNLOAD_SLOW');
+    await settle();
     expect(run.written).toEqual([10]);
+    expect(run.writes).toEqual([10]);
+    expect(run.recorded[0][1]).toMatchObject({ bytes: 10, archive: [0, 100] });
     expect(run.isClosed()).toBe(true);
   });
 
@@ -200,7 +210,11 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
     run.releaseWrite();
     run.end();
     expect(await run.result).toBe('done');
-    expect(run.recorded[0][1].ok).toBe(true);
+    expect(run.recorded[0][1]).toMatchObject({
+      ok: true,
+      bytes: 100,
+      archive: [0, 100],
+    });
   });
 });
 
@@ -216,6 +230,7 @@ describe('harmony DownloadTask keeping what a slow mirror delivered', () => {
    */
   const setup = (files: Record<string, string>, dieAt = Infinity) => {
     let changes = 0;
+    const touched: string[] = [];
     const change = (apply: () => void) => {
       if (++changes >= dieAt) {
         throw new Error('dead');
@@ -248,7 +263,7 @@ describe('harmony DownloadTask keeping what a slow mirror delivered', () => {
       fileIo: {
         accessSync: (path: string) => path in files,
         stat: async (path: string) => ({ size: files[path].length }),
-        utimes() {},
+        utimes: (path: string) => touched.push(path),
         unlink,
         rename: async (from: string, to: string) =>
           change(() => {
@@ -283,6 +298,7 @@ describe('harmony DownloadTask keeping what a slow mirror delivered', () => {
     });
     return {
       policies,
+      touched,
       task,
       download: (url: string, ...results: string[]) => {
         outcomes = results;
@@ -307,9 +323,10 @@ describe('harmony DownloadTask keeping what a slow mirror delivered', () => {
 
   test('moved aside, and put back for the same URL only', async () => {
     const files: Record<string, string> = partial(A, 'AAA');
-    const { download, policies } = setup(files);
+    const { download, policies, touched } = setup(files);
     expect(await download(A, 'DOWNLOAD_SLOW')).toBe('DOWNLOAD_SLOW');
     expect(files).toEqual(heldA);
+    expect(touched).toEqual([]);
     Object.assign(files, partial(B, 'B'));
     // Another mirror, or A under a newly signed URL: nothing is given up, and
     // the held bytes stay.
@@ -325,6 +342,8 @@ describe('harmony DownloadTask keeping what a slow mirror delivered', () => {
     // The record outlives the restore.
     await download(A);
     expect(policies).toEqual(['{}', '', '', '', '']);
+    // Each of them kept the record from expiring.
+    expect(touched).toEqual(Array(4).fill('f.held.resume'));
   });
 
   test('a mirror that delivered nothing leaves only the record', async () => {

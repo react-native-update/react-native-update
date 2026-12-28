@@ -24,7 +24,10 @@
     "body": "{\"packageVersion\":\"1.0.0\",\"hash\":\"cur\",\"buildTime\":\"1700000000\",\"cInfo\":{\"rnu\":\"10.0.0\",\"rn\":\"0.80.0\",\"os\":\"android 34\",\"uuid\":\"u-1\"},\"diffV\":2,\"bundleHash\":\"bh\"}",
     "body.fresh": "{\"packageVersion\":\"1.0.0\",\"buildTime\":\"1700000000\",\"cInfo\":{\"rnu\":\"10.0.0\",\"rn\":\"0.80.0\",\"os\":\"ios 18.0\",\"uuid\":\"u-1\"},\"diffV\":2}",
     "v2.slowSwitchOff": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"diff\":\"d.hdiff\",\"pdiff\":\"p.hdiff\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\",\"https://cdn2.example\"],\"slowSwitch\":{\"enabled\":false,\"firstByteMs\":4000}}",
-    "v2.slowSwitch": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"diff\":\"d.hdiff\",\"pdiff\":\"p.hdiff\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\",\"https://cdn2.example\"],\"slowSwitch\":{\"enabled\":true,\"firstByteMs\":3000,\"minKbps\":500,\"report\":true}}"
+    "v2.slowSwitch": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"diff\":\"d.hdiff\",\"pdiff\":\"p.hdiff\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\",\"https://cdn2.example\"],\"slowSwitch\":{\"enabled\":true,\"firstByteMs\":3000,\"minKbps\":500,\"report\":true}}",
+    "v2.repeatedOff": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\",\"https://cdn1.example\",\"https://cdn2.example\"],\"slowSwitch\":{\"enabled\":false}}",
+    "v2.repeated": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\",\"https://cdn1.example\",\"https://cdn2.example\"]}",
+    "v2.sameTwice": "{\"update\":true,\"hash\":\"h2\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\",\"full\":\"f.ppk\",\"paths\":[\"https://cdn1.example\",\"https://cdn1.example\"]}"
   },
   "rounds": [
     {
@@ -1470,6 +1473,424 @@
               "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\"}",
               "activate": false,
               "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"diff\\\":\\\"d.hdiff\\\",\\\"pdiff\\\":\\\"p.hdiff\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn2.example\\\"]}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
+              "resetGeneration": 3,
+              "configGeneration": 5
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "committed",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "finish",
+              "status": "downloaded",
+              "reason": "",
+              "hash": "h2",
+              "activated": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a repeated mirror is tried again, with switching turned off",
+      "steps": [
+        {
+          "event": {
+            "type": "start",
+            "config": "@config",
+            "resetGeneration": 3,
+            "configGeneration": 5,
+            "sample": 0,
+            "deadline": 0,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "markIncomplete"
+            },
+            {
+              "type": "collectEnv"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "env",
+            "env": "@env",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "http",
+              "url": "https://a.example/checkUpdate/key",
+              "post": true,
+              "body": "@body",
+              "timeoutMs": 10000,
+              "callTimeoutMs": 15000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "http",
+            "now": 0,
+            "text": "@v2.repeatedOff",
+            "at": 1700000000.9
+          },
+          "commands": [
+            {
+              "type": "checkInstalled",
+              "hash": "h2"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "installed",
+            "installed": false,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn1.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn1.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn2.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "commit",
+              "hash": "h2",
+              "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\"}",
+              "activate": false,
+              "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn1.example\\\",\\\"https://cdn2.example\\\"],\\\"slowSwitch\\\":{\\\"enabled\\\":false}}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
+              "resetGeneration": 3,
+              "configGeneration": 5
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "committed",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "finish",
+              "status": "downloaded",
+              "reason": "",
+              "hash": "h2",
+              "activated": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a repeated mirror is no alternative to itself: never given up for it",
+      "steps": [
+        {
+          "event": {
+            "type": "start",
+            "config": "@config",
+            "resetGeneration": 3,
+            "configGeneration": 5,
+            "sample": 0,
+            "deadline": 0,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "markIncomplete"
+            },
+            {
+              "type": "collectEnv"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "env",
+            "env": "@env",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "http",
+              "url": "https://a.example/checkUpdate/key",
+              "post": true,
+              "body": "@body",
+              "timeoutMs": 10000,
+              "callTimeoutMs": 15000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "http",
+            "now": 0,
+            "text": "@v2.sameTwice",
+            "at": 1700000000.9
+          },
+          "commands": [
+            {
+              "type": "checkInstalled",
+              "hash": "h2"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "installed",
+            "installed": false,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn1.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn1.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "commit",
+              "hash": "h2",
+              "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\"}",
+              "activate": false,
+              "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn1.example\\\"]}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
+              "resetGeneration": 3,
+              "configGeneration": 5
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "committed",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "finish",
+              "status": "downloaded",
+              "reason": "",
+              "hash": "h2",
+              "activated": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a repeated mirror given up as slow goes last with its repetition",
+      "steps": [
+        {
+          "event": {
+            "type": "start",
+            "config": "@config",
+            "resetGeneration": 3,
+            "configGeneration": 5,
+            "sample": 0,
+            "deadline": 0,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "markIncomplete"
+            },
+            {
+              "type": "collectEnv"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "env",
+            "env": "@env",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "http",
+              "url": "https://a.example/checkUpdate/key",
+              "post": true,
+              "body": "@body",
+              "timeoutMs": 10000,
+              "callTimeoutMs": 15000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "http",
+            "now": 0,
+            "text": "@v2.repeated",
+            "at": 1700000000.9
+          },
+          "commands": [
+            {
+              "type": "checkInstalled",
+              "hash": "h2"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "installed",
+            "installed": false,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn1.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000,
+              "slowSwitch": "{}"
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_SLOW",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn2.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn1.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": false,
+            "code": "DOWNLOAD_FAILED",
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "download",
+              "strategy": "full",
+              "url": "https://cdn1.example/f.ppk",
+              "hash": "h2",
+              "deadline": 600000
+            }
+          ]
+        },
+        {
+          "event": {
+            "type": "download",
+            "ok": true,
+            "now": 0
+          },
+          "commands": [
+            {
+              "type": "commit",
+              "hash": "h2",
+              "hashInfo": "{\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"m\"}",
+              "activate": false,
+              "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"h2\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"m\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"https://cdn1.example\\\",\\\"https://cdn1.example\\\",\\\"https://cdn2.example\\\"]}\",\"request\":\"{\\\"packageVersion\\\":\\\"1.0.0\\\",\\\"hash\\\":\\\"cur\\\",\\\"buildTime\\\":\\\"1700000000\\\",\\\"cInfo\\\":{\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\",\\\"os\\\":\\\"android 34\\\",\\\"uuid\\\":\\\"u-1\\\"},\\\"diffV\\\":2,\\\"bundleHash\\\":\\\"bh\\\"}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\",\\\"https://b.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}",
               "resetGeneration": 3,
               "configGeneration": 5
             }

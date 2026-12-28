@@ -43,8 +43,13 @@ c++ \
   "$ROOT_DIR/cpp/patch_core/slow_transfer.cpp" \
   "$ROOT_DIR/cpp/update_flow_core/tests/cross_launch_test.cpp" \
   -o "$BUILD_DIR/cross_launch_test"
+# Sanitizers look for memory errors, which a part of the random scenarios
+# shows as well; the plain run checks all of them.
+RANDOM_CASES=1200
+[ "${SANITIZE:-0}" = "1" ] && RANDOM_CASES=200
 "$BUILD_DIR/cross_launch_test" \
-  "$ROOT_DIR/cpp/update_flow_core/tests/cross-launch-released.txt"
+  "$ROOT_DIR/cpp/update_flow_core/tests/cross-launch-released.txt" \
+  "$RANDOM_CASES"
 
 # Opt-in libFuzzer run of the JSON parser + decision pipeline (raw server
 # bytes): FUZZ=1 bun run test:flow-core.

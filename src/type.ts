@@ -37,7 +37,10 @@ export interface SlowSwitchPolicy {
   windowMs?: number;
   /** Kilobits per second. */
   minKbps?: number;
-  /** …while the rest would take longer than this at that rate. */
+  /**
+   * …while the rest, at the measured rate, would take this much longer than
+   * downloading the whole archive from zero at minKbps.
+   */
   minRemainingMs?: number;
   /** Whether to report per-mirror download speeds. */
   report?: boolean;

@@ -124,9 +124,7 @@ Value PlanAttempts(const Value& attempts, bool hasOrigin, bool httpsOnly) {
     Value urls = Value::Array();
     for (const Value& url : attempt.Get("urls").elements()) {
       if (url.IsString() && !url.AsString().empty() &&
-          !(httpsOnly && IsCleartextUrl(url.AsString())) &&
-          // A repeated mirror is no alternative to itself.
-          !Contains(urls, url.AsString())) {
+          !(httpsOnly && IsCleartextUrl(url.AsString()))) {
         urls.Push(url);
       }
     }
