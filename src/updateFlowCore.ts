@@ -415,12 +415,23 @@ export interface PartialDownload {
   size?: number;
 }
 
+/** Requests in a row a partial's mirror may leave unanswered. */
+const MAX_UNANSWERED_TRIES = 2;
+/**
+ * A silent mirror costs a whole timeout, so it waits for 2^n downloads of
+ * mirrors whose bytes never add up before it is asked first again, n being its
+ * unanswered requests up to this many.
+ */
+const MAX_SILENCE_BACKOFF = 4;
+
 /**
  * The mirrors of one artifact in the order to try them, given what an earlier
- * launch left of it. The mirror that owns the partial goes first: only there
- * do the bytes on disk count. Without one to continue, the mirror that last
- * left nothing to resume, or else the one given up as too slow, goes last.
- * Otherwise the order stands.
+ * launch left of it. Only a switch away from a slow mirror ("slow" in the
+ * sidecar) ever changes the server's order. After one, the mirror that owns
+ * the partial goes first: only there do the bytes on disk count, unless it
+ * ignores ranges or has stopped answering. Without a partial to continue, the
+ * mirrors whose bytes never add up take turns, and silent ones are asked less
+ * and less; when there are neither, the slow one goes last.
  */
 export function orderMirrors(
   urls: string[],
@@ -436,18 +447,33 @@ export function orderMirrors(
     const value = sidecar[key];
     return typeof value === 'string' ? value : '';
   };
+  const slow = text('slow');
+  if (!slow) {
+    return urls;
+  }
   const owner = text('url');
-  const avoid = text('avoid');
-  if (
-    owner &&
-    owner !== avoid &&
-    (partial?.size ?? 0) > 0 &&
-    urls.includes(owner)
-  ) {
+  const count = (value: unknown) =>
+    typeof value === 'number' && value >= 1 ? value : 0;
+  const setbacks = new Map<unknown, [number, number, boolean]>();
+  for (const entry of Array.isArray(sidecar.setbacks) ? sidecar.setbacks : []) {
+    if (Array.isArray(entry) && !setbacks.has(entry[0])) {
+      setbacks.set(entry[0], [count(entry[1]), count(entry[2]), !!entry[3]]);
+    }
+  }
+  const [unanswered, , noRange] = setbacks.get(owner) ?? [0, 0, false];
+  const resumable = !noRange && unanswered < MAX_UNANSWERED_TRIES;
+  if (urls.includes(owner) && resumable && (partial?.size ?? 0) > 0) {
     return [owner, ...urls.filter((url) => url !== owner)];
   }
-  const last = avoid || text('slow');
-  return last ? demoteSlowMirror(urls, last) : urls;
+  if (!setbacks.size) {
+    return demoteSlowMirror(urls, slow);
+  }
+  // When it is a mirror's turn again; 0 for one without a setback.
+  const turn = (url: string) => {
+    const [tries, asked] = setbacks.get(url) ?? [0, 0];
+    return asked + (tries ? 2 ** Math.min(tries, MAX_SILENCE_BACKOFF) : 0);
+  };
+  return [...urls].sort((a, b) => turn(a) - turn(b));
 }
 
 /**

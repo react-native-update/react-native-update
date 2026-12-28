@@ -213,6 +213,10 @@ class DownloadTask implements Runnable {
         if ("resume".equals(action)) {
             resumeOffset = plan.optLong("offset");
             headers = plan.optJSONObject("headers");
+            if (plan.has("sidecar")) {
+                sidecarText = plan.optString("sidecar");
+                writeSidecarText(sidecar, sidecarText);
+            }
         } else {
             discardPartial(writePath);
             sidecarText = plan.optString("sidecar");

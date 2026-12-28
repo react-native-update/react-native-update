@@ -252,8 +252,8 @@ class Step {
     NextAttempt();
   }
 
-  // The planned strategy with the mirror first that can go on with what is
-  // already on disk.
+  // The planned strategy with, after a switch of an earlier launch, the mirror
+  // first that can go on with what is on disk.
   Value ContinuePartial(Value planned) const {
     const std::string strategy = planned.Get("type").AsString();
     planned.Set("urls",

@@ -47,7 +47,13 @@ flowjson::Value DemoteSlowMirror(const flowjson::Value& urls,
 
 // The mirrors of one artifact in the order to try them, given what an earlier
 // launch left of it: partial is {sidecar, size}, anything else when there is
-// nothing (orderMirrors).
+// nothing (orderMirrors). Only a switch away from a slow mirror ever changes
+// the order: without one ("slow" in the sidecar) it is the server's.
+constexpr double kMaxUnansweredTries = 2;
+// A silent mirror costs a whole timeout, so it waits for 2^n downloads of
+// mirrors whose bytes never add up before it is asked first again, n being its
+// unanswered requests up to this many.
+constexpr double kMaxSilenceBackoff = 4;
 flowjson::Value OrderMirrors(const flowjson::Value& urls,
                              const flowjson::Value& partial);
 

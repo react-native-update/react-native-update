@@ -233,7 +233,10 @@ completionHandler:(void (^)(NSString *path, NSError *error))completionHandler
         // Until the response settles them.
         self.baseOffset = self.resumeOffset;
         self.expectedTotal = [plan[@"total"] longLongValue];
-        self.sidecarText = sidecarText;
+        self.sidecarText = plan[@"sidecar"] ?: sidecarText;
+        if (plan[@"sidecar"] != nil) {
+            RCTPushyWriteSidecarText(self.savePath, RCTPushyStd(self.sidecarText));
+        }
         // Range, Accept-Encoding: identity and If-Range. Fresh downloads send
         // none of them and keep the system's transparent gzip handling.
         NSDictionary *headers = plan[@"headers"];

@@ -451,8 +451,8 @@
         }
       ],
       "expected": [
-        "https://b.x/1",
         "https://a.x/1",
+        "https://b.x/1",
         "https://c.x/1"
       ]
     },
@@ -522,7 +522,64 @@
           "https://c.x/1"
         ],
         {
-          "sidecar": "{\"url\":\"https://b.x/1\",\"slow\":\"https://a.x/1\",\"avoid\":\"https://b.x/1\"}",
+          "sidecar": "{\"url\":\"https://c.x/1\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://c.x/1\",1,0,false]]}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://c.x/1",
+        "https://a.x/1",
+        "https://b.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://c.x/1\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://a.x/1\",1],[\"https://c.x/1\",2]]}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://b.x/1",
+        "https://a.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://c.x/1\",5]]}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://b.x/1",
+        "https://a.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://b.x/1\",0,1,true]]}",
           "size": 10
         }
       ],
@@ -530,6 +587,101 @@
         "https://a.x/1",
         "https://c.x/1",
         "https://b.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://a.x/1\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://b.x/1\",0,1,true]]}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://a.x/1\",0,2,true],[\"https://b.x/1\",0,1,true]]}",
+          "size": 0
+        }
+      ],
+      "expected": [
+        "https://c.x/1",
+        "https://b.x/1",
+        "https://a.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://b.x/1\",0,1,true],[\"https://a.x/1\",1,0,false]]}",
+          "size": 0
+        }
+      ],
+      "expected": [
+        "https://c.x/1",
+        "https://b.x/1",
+        "https://a.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\",\"setbacks\":[[\"https://b.x/1\",9,9,true]]}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\",\"slow\":1}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://a.x/1",
+        "https://b.x/1",
+        "https://c.x/1"
       ]
     },
     {
@@ -560,7 +712,7 @@
           "https://c.x/1"
         ],
         {
-          "sidecar": "{\"url\":\"\",\"slow\":\"https://a.x/1\",\"avoid\":\"https://b.x/1\"}",
+          "sidecar": "{\"url\":\"\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://b.x/1\",1,0,false]]}",
           "size": 0
         }
       ],
@@ -598,13 +750,70 @@
           "https://c.x/1"
         ],
         {
-          "sidecar": "{\"url\":7,\"slow\":{},\"avoid\":null}",
+          "sidecar": "{\"url\":7,\"slow\":\"https://a.x/1\",\"setbacks\":[7,[null,3]]}",
           "size": 10
         }
       ],
       "expected": [
         "https://a.x/1",
         "https://b.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://b.x/1\",0,2,true],[\"https://a.x/1\",1,0,false]]}",
+          "size": 0
+        }
+      ],
+      "expected": [
+        "https://c.x/1",
+        "https://a.x/1",
+        "https://b.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"\",\"slow\":\"https://a.x/1\",\"setbacks\":[[\"https://b.x/1\",0,20,true],[\"https://a.x/1\",9,5,false],[\"https://c.x/1\",0,22,true]]}",
+          "size": 0
+        }
+      ],
+      "expected": [
+        "https://b.x/1",
+        "https://a.x/1",
+        "https://c.x/1"
+      ]
+    },
+    {
+      "fn": "orderMirrors",
+      "args": [
+        [
+          "https://a.x/1",
+          "https://b.x/1",
+          "https://c.x/1"
+        ],
+        {
+          "sidecar": "{\"url\":\"https://b.x/1\",\"slow\":\"https://a.x/1\",\"setbacks\":\"https://b.x/1\"}",
+          "size": 10
+        }
+      ],
+      "expected": [
+        "https://b.x/1",
+        "https://a.x/1",
         "https://c.x/1"
       ]
     },

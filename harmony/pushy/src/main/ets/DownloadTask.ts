@@ -514,6 +514,10 @@ export class DownloadTask {
     if (plan.action === 'resume') {
       resumeOffset = plan.offset ?? 0;
       resumeHeaders = plan.headers ?? {};
+      if (plan.sidecar) {
+        sidecarText = plan.sidecar;
+        await this.writeSidecarText(params.targetFile, sidecarText);
+      }
     } else {
       if (fileIo.accessSync(params.targetFile)) {
         await fileIo.unlink(params.targetFile);

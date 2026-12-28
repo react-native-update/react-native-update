@@ -146,11 +146,23 @@ export const buildVectors = (): FlowVector[] => {
     [{ url: b }, 0],
     [{ url: 'https://gone.x/1' }, 10],
     [{ url: b, slow: a }, 10],
-    [{ url: b, slow: a, avoid: b }, 10],
+    [{ url: c, slow: a, setbacks: [[c, 1, 0, false]] }, 10],
+    [{ url: c, slow: a, setbacks: [[a, 1], [c, 2]] }, 10],
+    [{ url: b, slow: a, setbacks: [[c, 5]] }, 10],
+    [{ url: b, slow: a, setbacks: [[b, 0, 1, true]] }, 10],
+    [{ url: a, slow: a, setbacks: [[b, 0, 1, true]] }, 10],
+    [{ url: '', slow: a, setbacks: [[a, 0, 2, true], [b, 0, 1, true]] }, 0],
+    [{ url: '', slow: a, setbacks: [[b, 0, 1, true], [a, 1, 0, false]] }, 0],
+    // Without "slow" nothing else counts.
+    [{ url: b, setbacks: [[b, 9, 9, true]] }, 10],
+    [{ url: b, slow: 1 }, 10],
     [{ url: '', slow: a }, 0],
-    [{ url: '', slow: a, avoid: b }, 0],
+    [{ url: '', slow: a, setbacks: [[b, 1, 0, false]] }, 0],
     [{ url: 'https://gone.x/1', slow: 'https://gone.x/1' }, 10],
-    [{ url: 7, slow: {}, avoid: null }, 10],
+    [{ url: 7, slow: a, setbacks: [7, [null, 3]] }, 10],
+    [{ url: '', slow: a, setbacks: [[b, 0, 2, true], [a, 1, 0, false]] }, 0],
+    [{ url: '', slow: a, setbacks: [[b, 0, 20, true], [a, 9, 5, false], [c, 0, 22, true]] }, 0],
+    [{ url: b, slow: a, setbacks: b }, 10],
   ] as [unknown, number][]) {
     add('orderMirrors', [a, b, c], { sidecar: JSON.stringify(sidecar), size });
   }

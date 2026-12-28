@@ -224,11 +224,11 @@ describe('partials of earlier launches', () => {
     size,
   });
 
-  test('the mirror that owns the partial goes first, per strategy', async () => {
+  test('after a switch the mirror that owns the partial goes first, per strategy', async () => {
     const { client, calls } = await setup([unapplied, undefined], {
       partials: JSON.stringify({
-        diff: partial(`${B}/d`),
-        full: partial(`${C}/f`),
+        diff: partial(`${B}/d`, { slow: `${A}/d` }),
+        full: partial(`${C}/f`, { slow: `${A}/f` }),
       }),
     });
     await client.downloadUpdate(update({ paths: [A, B, C] }));
@@ -240,15 +240,22 @@ describe('partials of earlier launches', () => {
 
   test('a mirror found slow just now still continues the partial it owns', async () => {
     const { client, calls } = await setup([slow, unapplied, undefined], {
-      partials: JSON.stringify({ full: partial(`${A}/f`) }),
+      partials: JSON.stringify({
+        full: partial(`${A}/f`, { slow: `${B}/f` }),
+      }),
     });
     await client.downloadUpdate(update());
     expect(calls.map(([, url]) => url)).toEqual([`${A}/d`, `${B}/d`, `${A}/f`]);
   });
 
-  test('a mirror gone from the list, garbage, or no method: server order', async () => {
+  test('no switch, a mirror gone from the list, garbage, or no method: server order', async () => {
     for (const partials of [
-      JSON.stringify({ diff: partial('https://gone.example.com/d') }),
+      JSON.stringify({ diff: partial(`${B}/d`) }),
+      JSON.stringify({
+        diff: partial('https://gone.example.com/d', {
+          slow: 'https://gone.example.com/d',
+        }),
+      }),
       'garbage',
       'null',
       JSON.stringify({ diff: { sidecar: '{', size: 10 } }),
@@ -260,13 +267,18 @@ describe('partials of earlier launches', () => {
     }
   });
 
-  test('switching off: the owner is probed first', async () => {
-    const { client, calls, heads } = await setup([undefined], {
-      partials: JSON.stringify({ diff: partial(`${B}/d`) }),
-    });
-    await client.downloadUpdate(update({ slowSwitch: { enabled: false } }));
-    expect(heads().map(({ url }) => url)).toEqual([`${B}/d`]);
-    expect(calls).toEqual([['diff', `${B}/d`, undefined]]);
+  test('switching off: the owner is probed first only after a switch', async () => {
+    for (const [rest, first] of [
+      [{ slow: `${A}/d` }, B],
+      [{}, A],
+    ] as const) {
+      const { client, calls, heads } = await setup([undefined], {
+        partials: JSON.stringify({ diff: partial(`${B}/d`, rest) }),
+      });
+      await client.downloadUpdate(update({ slowSwitch: { enabled: false } }));
+      expect(heads().map(({ url }) => url)).toEqual([`${first}/d`]);
+      expect(calls).toEqual([['diff', `${first}/d`, undefined]]);
+    }
   });
 });
 

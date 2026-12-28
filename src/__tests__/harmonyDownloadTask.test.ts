@@ -257,6 +257,25 @@ describe('harmony DownloadTask giving up a slow mirror', () => {
     expect(await run.result).toEqual({ staleRange: 'marker' });
   });
 
+  test('after a switch a resumed request is recorded before it goes out', async () => {
+    const run = transfer(
+      '{}',
+      {
+        action: 'resume',
+        offset: 60,
+        total: 100,
+        headers: {},
+        slowSwitched: true,
+        sidecar: 'asked',
+      },
+      { action: 'restart', sidecar: 'marker' }
+    );
+    await settle();
+    expect(run.sidecars).toEqual(['asked']);
+    run.respond(416);
+    expect(await run.result).toEqual({ staleRange: 'marker' });
+  });
+
   test('a finished transfer is unaffected', async () => {
     const run = transfer('');
     await settle();

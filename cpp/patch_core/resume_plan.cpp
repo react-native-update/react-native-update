@@ -1,6 +1,8 @@
 #include "resume_plan.h"
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 // Relative like every other cross-core include: use_frameworks! flattens the
 // pod's headers.
@@ -41,16 +43,29 @@ long long ParseDigits(const std::string& text) {
   return value;
 }
 
+// A mirror that left nothing to resume when it was last asked.
+struct Setback {
+  std::string url;
+  int unanswered = 0;
+  int turn = 0;
+  bool no_range = false;
+};
+
 struct Sidecar {
-  // The mirror given up as too slow and the one that left nothing to resume,
-  // whichever url the sidecar is for; "" when none.
+  // What a switch recorded, whichever url the sidecar is for.
   std::string slow;
-  std::string avoid;
+  std::vector<Setback> setbacks;
   bool valid = false;
   std::string etag;
   std::string last_modified;
   long long total = 0;
 };
+
+int Count(const Value& value) {
+  return value.IsNumber() && value.AsNumber() >= 1
+             ? static_cast<int>(std::fmin(value.AsNumber(), 1e6))
+             : 0;
+}
 
 // The sidecar for url, or invalid (absent, oversized, not a JSON object,
 // another url): a partial without one is untrusted.
@@ -67,8 +82,12 @@ Sidecar ReadSidecar(const std::string& text, const std::string& url) {
   if (root.Get("slow").IsString()) {
     sidecar.slow = root.Get("slow").AsString();
   }
-  if (root.Get("avoid").IsString()) {
-    sidecar.avoid = root.Get("avoid").AsString();
+  for (const Value& entry : root.Get("setbacks").elements()) {
+    if (entry.At(0).IsString()) {
+      sidecar.setbacks.push_back(
+          {entry.At(0).AsString(), Count(entry.At(1)), Count(entry.At(2)),
+           entry.At(3).Truthy()});
+    }
   }
   const Value& url_value = root.Get("url");
   if (!url_value.IsString() || url_value.AsString() != url) {
@@ -110,20 +129,60 @@ Value ToJson(const Sidecar& sidecar, const std::string& url) {
   if (!sidecar.slow.empty()) {
     meta.Set("slow", Value::String(sidecar.slow));
   }
-  if (!sidecar.avoid.empty()) {
-    meta.Set("avoid", Value::String(sidecar.avoid));
+  if (!sidecar.setbacks.empty()) {
+    Value setbacks = Value::Array();
+    for (const Setback& setback : sidecar.setbacks) {
+      Value entry = Value::Array();
+      entry.Push(Value::String(setback.url));
+      entry.Push(Value::Number(setback.unanswered));
+      entry.Push(Value::Number(setback.turn));
+      entry.Push(Value::Bool(setback.no_range));
+      setbacks.Push(std::move(entry));
+    }
+    meta.Set("setbacks", std::move(setbacks));
   }
   return meta;
 }
 
+// How many downloads so far brought bytes that never add up.
+int Turn(const Sidecar& sidecar) {
+  int turn = 0;
+  for (const Setback& setback : sidecar.setbacks) {
+    turn = std::max(turn, setback.turn);
+  }
+  return turn;
+}
+
+// Removes url's setback and returns it, an empty one when it had none.
+Setback TakeSetback(Sidecar* sidecar, const std::string& url) {
+  auto& all = sidecar->setbacks;
+  const auto it = std::find_if(all.begin(), all.end(), [&](const Setback& one) {
+    return one.url == url;
+  });
+  Setback taken;
+  taken.url = url;
+  if (it != all.end()) {
+    taken = *it;
+    all.erase(it);
+  }
+  return taken;
+}
+
 // Sets the result's "sidecar" when a spent switch has to be remembered:
-// partial_url "" when no partial survives.
+// partial_url "" when no partial survives. asked: the mirror a request is
+// about to go to, "" when one answered.
 void KeepSwitch(Value* result, Sidecar sidecar, const std::string& partial_url,
-                const std::string& avoid) {
+                const std::string& asked) {
   if (sidecar.slow.empty()) {
     return;
   }
-  sidecar.avoid = avoid;
+  if (!asked.empty()) {
+    const int turn = Turn(sidecar);
+    Setback setback = TakeSetback(&sidecar, asked);
+    setback.unanswered++;
+    setback.turn = turn;
+    sidecar.setbacks.push_back(setback);
+  }
   if (partial_url.empty()) {
     sidecar.etag.clear();
     sidecar.last_modified.clear();
@@ -209,6 +268,7 @@ std::string PlanRequestJson(const std::string& sidecar_text,
       if (!sidecar.slow.empty()) {
         result.Set("slowSwitched", Value::Bool(true));
       }
+      KeepSwitch(&result, sidecar, url, url);
       result.Set("headers", headers);
       return flowjson::Stringify(result);
     }
@@ -228,7 +288,7 @@ std::string ClassifyResponseJson(int status, long long resume_offset,
                                  const std::string& sidecar_text,
                                  const std::string& url,
                                  long long partial_size) {
-  const Sidecar sidecar = ReadSidecar(sidecar_text, url);
+  Sidecar sidecar = ReadSidecar(sidecar_text, url);
   const auto restart = [&] {
     Value result = Action("restart");
     KeepSwitch(&result, sidecar, "", url);
@@ -263,10 +323,15 @@ std::string ClassifyResponseJson(int status, long long resume_offset,
   result.Set("total", Number(total));
   result.Set("encoded", Value::Bool(encoded));
   result.Set("persistSidecar", Value::Bool(!encoded));
-  // What arrives now can be resumed later, unless it is encoded or this
-  // mirror just showed that it does not honour a range.
-  KeepSwitch(&result, sidecar, encoded ? "" : url,
-             encoded || (resume_offset > 0 && !append) ? url : "");
+  const int turn = Turn(sidecar);
+  Setback setback = TakeSetback(&sidecar, url);
+  if (!append && (setback.no_range || encoded || resume_offset > 0)) {
+    setback.unanswered = 0;
+    setback.turn = turn + 1;
+    setback.no_range = true;
+    sidecar.setbacks.push_back(setback);
+  }
+  KeepSwitch(&result, sidecar, encoded ? "" : url, "");
   return flowjson::Stringify(result);
 }
 
@@ -277,7 +342,7 @@ std::string SidecarJson(const std::string& url, const std::string& etag,
   Sidecar sidecar = ReadSidecar(previous_sidecar, url);
   if (given_up) {
     sidecar.slow = url;
-    sidecar.avoid.clear();
+    TakeSetback(&sidecar, url);
     return flowjson::Stringify(ToJson(sidecar, sidecar.valid ? url : ""));
   }
   if (!etag.empty()) {
