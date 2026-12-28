@@ -102,9 +102,14 @@ const MAX_TRANSFER_LEGS = 8;
 /**
  * The report's legs from the native getDownloadStats text. Transfers that
  * moved nothing because the archive was already complete say nothing about a
- * mirror and are left out; anything malformed is too.
+ * mirror and are left out; anything malformed is too. `redirects` maps a
+ * probed URL back to the mirror it came from: a CDN that redirects to its
+ * nodes is reported under the host the server knows it by.
  */
-export const parseTransferLegs = (stats: unknown): TransferLeg[] => {
+export const parseTransferLegs = (
+  stats: unknown,
+  redirects?: ReadonlyMap<string, string>
+): TransferLeg[] => {
   let transfers: unknown;
   try {
     transfers = JSON.parse(String(stats));
@@ -126,7 +131,7 @@ export const parseTransferLegs = (stats: unknown): TransferLeg[] => {
       continue;
     }
     legs.push({
-      host: hostOf(url.replace(/[?#].*$/, '')),
+      host: hostOf((redirects?.get(url) ?? url).replace(/[?#].*$/, '')),
       bytes,
       durationMs,
       ...(typeof firstByteMs === 'number' ? { firstByteMs } : {}),

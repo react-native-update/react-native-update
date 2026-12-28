@@ -106,20 +106,26 @@ export class Downloader {
   };
 
   /**
-   * Orders candidate mirrors for one artifact. Native downloaders that can
-   * give up a slow mirror take the server's order as it is; for older ones,
-   * which stay with a mirror however slow it is, a HEAD probe picks the first
-   * (its post-redirect URL), followed by the rest in configured order. Empty
-   * when there is nothing to try.
+   * Orders candidate mirrors for one artifact. When a slow mirror can be given
+   * up (`probe` false) the server's order stands. Otherwise a download stays
+   * with its mirror however slow it is, so a HEAD probe picks the first (its
+   * post-redirect URL, recorded in `redirects`), followed by the rest in
+   * configured order. Empty when there is nothing to try.
    */
-  private rankDownloadUrls = async (urls?: string[]): Promise<string[]> => {
+  private rankDownloadUrls = async (
+    urls: string[] | undefined,
+    probe: boolean,
+    redirects: Map<string, string>
+  ): Promise<string[]> => {
     if (!urls?.length) {
       return [];
     }
-    if (supportedSlowSwitchVersion >= 1) {
+    if (!probe) {
       return [...new Set(urls)];
     }
-    const winner = await testUrls(urls);
+    const winner = await testUrls(urls, undefined, (finalUrl, url) =>
+      redirects.set(finalUrl, url)
+    );
     const ordered: string[] = [];
     const push = (url?: string | null) => {
       if (url && !ordered.includes(url)) {
@@ -134,7 +140,10 @@ export class Downloader {
   };
 
   /** Sends what the native side measured for this update, if asked to. */
-  private reportDownloadSpeed = async (updateInfo: CheckResult) => {
+  private reportDownloadSpeed = async (
+    updateInfo: CheckResult,
+    redirects: ReadonlyMap<string, string>
+  ) => {
     const { hash, slowSwitch } = updateInfo;
     const getStats =
       hash && slowSwitch?.report === true && supportedSlowSwitchVersion >= 1
@@ -146,7 +155,7 @@ export class Downloader {
     try {
       this.reporter.reportDownloadSpeed(
         hash,
-        parseTransferLegs(await getStats(hash))
+        parseTransferLegs(await getStats(hash), redirects)
       );
     } catch (e: any) {
       log('getDownloadStats failed:', e?.message || e);
@@ -261,10 +270,13 @@ export class Downloader {
     // Giving up on a slow mirror, by the native round's rule
     // (cpp/update_flow_core/round_engine.cpp): only while another mirror
     // follows, and once per update, retries and strategies included. '' when
-    // the native side cannot do it or the server turned it off.
+    // the native side cannot do it or the server turned it off; mirrors are
+    // then probed as they always were.
     const slowSwitch =
       supportedSlowSwitchVersion >= 1 ? slowSwitchPolicy(updateInfo) : '';
     let slowUrl = '';
+    // Probed post-redirect URL -> configured mirror URL, for the speed report.
+    const redirects = new Map<string, string>();
     // Mirror ranking per strategy, kept across retry attempts: a HEAD probe
     // runs once per strategy per download instead of once per attempt. A
     // winner that failed its download is demoted to the back for the next
@@ -313,7 +325,11 @@ export class Downloader {
           // the native cold-start path already behaves this way.
           let orderedUrls = rankedUrls.get(type);
           if (!orderedUrls) {
-            orderedUrls = await this.rankDownloadUrls(urls);
+            orderedUrls = await this.rankDownloadUrls(
+              urls,
+              !slowSwitch,
+              redirects
+            );
             rankedUrls.set(type, orderedUrls);
           }
           if (slowUrl) {
@@ -380,7 +396,7 @@ export class Downloader {
       progressSubscription.remove();
       delete this.state.shared.progressCallbacks[hash];
     }
-    this.reportDownloadSpeed(updateInfo);
+    this.reportDownloadSpeed(updateInfo, redirects);
     // Only a patch-stage failure exhausts a strategy (isMirrorRetryableCode),
     // and an exhausted strategy is never retried: these are exactly the patch
     // failures, each once.

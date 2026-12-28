@@ -59,10 +59,13 @@ const setup = async (
   outcomes: Outcome[],
   {
     native = 1,
+    head = (url: string) => ({ status: 200, url }),
     stats,
     options = {},
   }: {
     native?: number;
+    /** How a mirror answers its HEAD probe. */
+    head?: (url: string) => { status: number; url: string };
     stats?: unknown;
     options?: Record<string, unknown>;
   } = {}
@@ -84,7 +87,10 @@ const setup = async (
       method: init.method,
       body: init.body && JSON.parse(init.body),
     });
-    return { ...createJsonResponse({}), status: 200, url };
+    return {
+      ...createJsonResponse({}),
+      ...(init.method === 'HEAD' ? head(String(url)) : { status: 200, url }),
+    };
   }) as unknown as typeof fetch;
   mockPlatform({ OS: 'ios', Version: 17 });
   mockI18n();
@@ -189,7 +195,6 @@ describe('a native module that can give up a slow mirror', () => {
   test.each([
     ['a single mirror', { paths: [A] }],
     ['the same mirror twice', { paths: [A, A] }],
-    ['the server switch off', { slowSwitch: { enabled: false } }],
   ])('%s: never allowed to give up', async (_name, overrides) => {
     const { client, calls, optionKeys, heads } = await setup([undefined]);
     await client.downloadUpdate(update(overrides));
@@ -200,9 +205,51 @@ describe('a native module that can give up a slow mirror', () => {
 
   test("the server's thresholds are passed through", async () => {
     const slowSwitch = { enabled: true, firstByteMs: 2500, minKbps: 700 };
-    const { client, calls } = await setup([undefined]);
+    const { client, calls, heads } = await setup([undefined]);
     await client.downloadUpdate(update({ slowSwitch }));
+    expect(heads()).toEqual([]);
     expect(JSON.parse(String(calls[0][2]))).toEqual(slowSwitch);
+  });
+});
+
+describe('a native module with switching turned off by the server', () => {
+  const off = { slowSwitch: { enabled: false } };
+
+  test('probes as before and never passes the option', async () => {
+    const { client, calls, optionKeys, heads } = await setup([undefined]);
+    await client.downloadUpdate(update(off));
+    expect(heads().map(({ url }) => url)).toEqual([`${A}/d`]);
+    expect(calls).toEqual([['diff', `${A}/d`, undefined]]);
+    expect(optionKeys.flat()).not.toContain('slowSwitch');
+  });
+
+  test('a first mirror that fails its probe goes behind the next one', async () => {
+    const { client, calls } = await setup([failed, undefined], {
+      head: (url) => ({ status: url.startsWith(A) ? 503 : 200, url }),
+    });
+    await client.downloadUpdate(update(off));
+    expect(calls).toEqual([
+      ['diff', `${B}/d`, undefined],
+      ['diff', `${A}/d`, undefined],
+    ]);
+  });
+
+  test('speeds are still reported, a redirected mirror under its own host', async () => {
+    const node = 'https://node7.cdn.example.net/d';
+    const { client, calls, reports } = await setup([undefined], {
+      head: (url) => ({ status: 200, url: url.startsWith(A) ? node : url }),
+      stats: JSON.stringify([
+        { url: node, bytes: 5, durationMs: 9, firstByteMs: 3, ok: true },
+      ]),
+    });
+    await client.downloadUpdate(
+      update({ slowSwitch: { enabled: false, report: true } })
+    );
+    await flush();
+    expect(calls).toEqual([['diff', node, undefined]]);
+    const [speed] = reports().filter(({ type }) => type === 'download_speed');
+    expect(speed.legs.map(({ host }: any) => host)).toEqual(['a.example.com']);
+    expect(JSON.stringify(speed)).not.toContain('node7');
   });
 });
 
