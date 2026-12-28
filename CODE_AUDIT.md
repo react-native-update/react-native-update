@@ -77,7 +77,7 @@
 剩余：两份 `UpdateModule.java`（oldarch/newarch，均已是薄转发层，只差基类与注解）；`buildToolsVersion` 仍设置。
 
 **单测建议**（部分）
-已有 `android/src/test` 5 个 JVM 测试类（CleanupKeepNames、HttpUtils、InstallRecord、SafeZipFile、UpdateFileUtils；CI 不跑，本地 `gradle testReleaseUnitTest`）。归档计数规则不在 JVM 测（`cpp/patch_core/tests/archive-limits-vectors.json`）。未覆盖：`ArchiveLimits.ensureFreeSpace`、`runCheckRequest` 次数上限、`BundledResourceCopier` 的路径/密度解析。
+已有 `android/src/test` 12 个 JVM 测试类，CI 由 `test.yml` 的 `android-test` job 执行（Linux，只在相关输入变化时跑，经 `test` 纳入 `native-required`）；本地在 `Example/e2etest/android` 跑 `./gradlew :react-native-update:testReleaseUnitTest`，先让 `node_modules/react-native-update` 指向当前工作树。归档计数规则不在 JVM 测（`cpp/patch_core/tests/archive-limits-vectors.json`）。未覆盖：`ArchiveLimits.ensureFreeSpace`、`runCheckRequest` 次数上限、`BundledResourceCopier` 的资源路径解析（密度判断已有测试）。
 
 ---
 

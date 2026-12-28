@@ -22,9 +22,10 @@ jobs:
   # The native jobs below only run when their inputs change. A job skipped by
   # its `if:` still reports success, so required checks and native-gate (which
   # looks at the workflow conclusion) are satisfied on unrelated changes.
-  # package.json is a cpp input for its `files` list, but a version-only
-  # release commit (.github/actions/version-only) leaves it as tested on the
-  # parent, so cpp-test skips that one too; js-test always runs.
+  # package.json is a cpp input for its `files` list and an android input for
+  # its codegenConfig, but a version-only release commit
+  # (.github/actions/version-only) leaves it as tested on the parent, so
+  # cpp-test and android-test skip that one too; js-test always runs.
   changes:
     name: Detect changed native inputs
     runs-on: ubuntu-latest
@@ -36,6 +37,7 @@ jobs:
     outputs:
       cpp: ${{ steps.filter.outputs.cpp == 'true' && steps.version-only.outputs.native == 'true' }}
       ios: ${{ steps.filter.outputs.ios }}
+      android: ${{ steps.filter.outputs.android == 'true' && steps.version-only.outputs.native == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,6 +70,20 @@ jobs:
               - 'cpp/**'
               - 'scripts/test-ios-purge-restore.sh'
               - 'scripts/tests/ios-purge-restore/**'
+            android:
+              - '.github/workflows/test.yml'
+              - '.github/actions/e2e-common/**'
+              - 'android/src/**'
+              - 'android/build.gradle'
+              # Shared vectors SyncRoundReplayTest / StoreMigrationTest replay.
+              - 'cpp/*/tests/*-vectors.json'
+              # Codegen inputs of the module's Java spec.
+              - 'package.json'
+              - 'src/NativePushy.ts'
+              # The host app that supplies Gradle and React Native.
+              - 'Example/e2etest/package.json'
+              - 'Example/e2etest/bun.lock'
+              - 'Example/e2etest/android/**'
 
   js-test:
     name: JS Unit Tests
@@ -147,6 +163,53 @@ jobs:
         run: |
           FUZZ=1 ./scripts/test-update-flow-core.sh
           FUZZ=1 ./scripts/test-patch-core.sh
+
+  # Pure-JVM tests of the Android library (android/src/test): no emulator and
+  # no NDK. The library has no Gradle wrapper of its own, so the e2e app hosts
+  # the build.
+  android-test:
+    name: Android JVM Unit Tests
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          # The paths of .github/actions/e2e-android-setup, so the key is the
+          # one e2e-android saves. Read-only: this job downloads only part of
+          # what the e2e build needs and must not save that under its key.
+          cache-read-only: true
+          cache-dependency-path: |
+            Example/e2etest/bun.lock
+            Example/e2etest/android/*.gradle
+            Example/e2etest/android/**/*.gradle
+            Example/e2etest/android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Set up the host app
+        uses: ./.github/actions/e2e-common
+        with:
+          install-cli: 'false'
+
+      - name: Run Tests
+        working-directory: Example/e2etest/android
+        run: ./gradlew :react-native-update:testReleaseUnitTest
+
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-jvm-test-report
+          path: Example/e2etest/.e2e-artifacts/local-react-native-update/android/build/reports/tests
+          if-no-files-found: ignore
+          retention-days: 7
 
   ios-purge-restore-test:
     name: Native purge-restore ordering
