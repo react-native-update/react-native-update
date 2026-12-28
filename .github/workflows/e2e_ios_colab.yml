@@ -71,8 +71,12 @@ jobs:
           mkdir -p "$APP_DIR"
           mv ios/build/xcbuild/Build/Products/Release-iphonesimulator/AwesomeProject.app "$APP_DIR/"
 
-      - name: Build Detox iOS framework cache
-        run: cd Example/e2etest && bunx detox build-framework-cache
+      - name: Install Detox iOS framework
+        # `detox build-framework-cache` does nothing on Linux, yet succeeds.
+        # Its script unpacks the prebuilt framework; it needs an absolute path.
+        run: |
+          bash "$PWD/Example/e2etest/node_modules/detox/scripts/build_local_framework.ios.sh"
+          ls -d ~/Library/Detox/ios/framework/*/Detox.framework
 
       - name: Wait for the simulator
         run: colab-ios wait-simulator
