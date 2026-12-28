@@ -1,0 +1,113 @@
+name: e2e-ios-colab
+
+# The e2e-ios suites on a Google Colab VM (Linux) instead of a hosted macOS
+# runner: x86Sim builds the app and runs it in Apple's iOS simulator runtime.
+# On trial next to e2e-ios, so it is not part of native-gate.
+#
+# A dispatcher outside GitHub (colab-mobile-ci, host/actions.py) sees the
+# queued job, rents a VM for it and registers a one-shot runner there. The VM
+# is destroyed after the job. `colab-ios` is that runner's helper command.
+on:
+  pull_request:
+    branches:
+      - '**'
+    paths: &paths
+      - '.github/workflows/e2e_ios_colab.yml'
+      - '.github/actions/e2e-common/**'
+      - '.gitmodules'
+      - 'package.json'
+      - 'react-native-update.podspec'
+      - 'react-native.config.js'
+      - 'expo-module.config.json'
+      - 'src/**'
+      - 'ios/**'
+      - 'cpp/**'
+      - 'android/jni/**'
+      - 'Example/e2etest/**'
+  push:
+    branches:
+      - master
+    paths: *paths
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-ios:
+    name: e2e-ios (Colab)
+    # The dispatcher ignores forks; without this their job would stay queued.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # A label of this run's own, so that no other run can be given its VM.
+    runs-on: [self-hosted, "colab-ios-${{ github.run_id }}-${{ github.run_attempt }}"]
+    timeout-minutes: 80
+    env:
+      E2E_PLATFORM: ios
+      APP_DIR: ios/build/Build/Products/Release-iphonesimulator
+    steps:
+      - name: Checkout react-native-update
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up e2e environment
+        uses: ./.github/actions/e2e-common
+
+      - name: Prepare local update artifacts
+        env:
+          RNU_CLI_ROOT: ${{ github.workspace }}/react-native-update-cli
+        run: cd Example/e2etest && bun run prepare:e2e
+
+      - name: Build (Release, simulator)
+        # Installs the pods too. The products go to where .detoxrc.js expects
+        # the app of an Xcode build.
+        run: |
+          cd Example/e2etest
+          colab-ios build . --release
+          mkdir -p "$APP_DIR"
+          mv ios/build/xcbuild/Build/Products/Release-iphonesimulator/AwesomeProject.app "$APP_DIR/"
+
+      - name: Install Detox iOS framework
+        # `detox build-framework-cache` does nothing on Linux, yet succeeds.
+        # Its script unpacks the prebuilt framework; it needs an absolute path.
+        run: |
+          bash "$PWD/Example/e2etest/node_modules/detox/scripts/build_local_framework.ios.sh"
+          ls -d ~/Library/Detox/ios/framework/*/Detox.framework
+
+      - name: Wait for the simulator
+        run: colab-ios wait-simulator
+
+      # One simulator, so the suites run one after the other; each reports for
+      # itself even if an earlier one failed.
+      - name: Detox test (local-merge)
+        id: local-merge
+        env: &detox-env
+          RNU_E2E_SKIP_PREPARE: 'true'
+        run: cd Example/e2etest && bunx detox test --configuration ios.sim.release --retries 1 e2e/local-merge.test.ts
+
+      - name: Detox test (bundle-hash)
+        if: ${{ !cancelled() && steps.local-merge.outcome != 'skipped' }}
+        env: *detox-env
+        run: cd Example/e2etest && bunx detox test --configuration ios.sim.release --retries 1 e2e/bundle-hash.test.ts
+
+      - name: Detox test (native)
+        if: ${{ !cancelled() && steps.local-merge.outcome != 'skipped' }}
+        env: *detox-env
+        run: cd Example/e2etest && bunx detox test --configuration ios.sim.release --retries 1 --config e2e/native/jest.config.js
+
+      - name: Collect simulator logs
+        if: failure() || cancelled()
+        run: colab-ios collect Example/e2etest/artifacts/simulator
+
+      - name: Upload Detox artifacts
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-ios-colab-artifacts
+          path: Example/e2etest/artifacts
+          if-no-files-found: ignore
+          retention-days: 7
