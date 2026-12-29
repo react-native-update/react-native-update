@@ -1,0 +1,86 @@
+name: swiftpm-colab
+
+# swiftpm-build on a Google Colab VM (Linux) instead of a hosted macOS runner,
+# see e2e_ios_colab.yml. On trial next to it, so it is not part of native-gate.
+on:
+  pull_request:
+    branches:
+      - '**'
+    paths: &paths
+      - '.github/workflows/swiftpm_colab.yml'
+      - '.gitmodules'
+      - 'package.json'
+      - 'Package.swift'
+      - 'spm/**'
+      - 'src/Native*.ts'
+      - 'ios/**'
+      - 'cpp/**'
+      - '!cpp/android_jni/**'
+      - '!cpp/**/tests/**'
+      - 'android/jni/**'
+  push:
+    branches:
+      - master
+    paths: *paths
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # As in swiftpm_build.yml.
+  REACT_NATIVE_VERSION: '0.89.1'
+  RN_CLI_VERSION: '21.1.2'
+
+jobs:
+  bare-ios:
+    name: swiftpm-build (bare React Native, Colab)
+    # The dispatcher ignores forks; without this their job would stay queued.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # One label of this run's own, see e2e_ios_colab.yml.
+    runs-on: "colab-ios-build-${{ github.run_id }}-${{ github.run_attempt }}"
+    timeout-minutes: 30
+    steps:
+      - name: Checkout react-native-update
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Create a React Native project on the packed library
+        run: |
+          set -euo pipefail
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          npx --yes "@react-native-community/cli@$RN_CLI_VERSION" init spmbare \
+            --version "$REACT_NATIVE_VERSION" --skip-install --skip-git-init --pm npm
+          cd spmbare
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/react-native-update-*.tgz
+          # The native integration the README documents.
+          scene=ios/spmbare/SceneDelegate.swift
+          perl -0pi -e 's/^import React\n/import React\nimport RNUpdate\n/m; s/Bundle\.main\.url\(forResource: "main", withExtension: "jsbundle"\)/RCTPushy.bundleURL()/' "$scene"
+          grep -F 'import RNUpdate' "$scene"
+          grep -F 'RCTPushy.bundleURL()' "$scene"
+          cd ios
+          colab-ios run node ../node_modules/react-native/scripts/setup-apple-spm.js add --deintegrate --yes
+          colab-ios linux-tools ..
+
+      - name: Build (Release, simulator)
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP/spmbare/ios"
+          colab-ios run xcodebuild -project spmbare.xcodeproj -scheme spmbare \
+            -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build \
+            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E '(error|warning: .*RCTPushy|BUILD (SUCCEEDED|FAILED))' || true
+          grep -q 'BUILD SUCCEEDED' "$RUNNER_TEMP/xcodebuild.log"
+          # The CLI rejects an IPA without the stamp in the app's root.
+          grep -Eq '^[0-9]+$' "$RUNNER_TEMP/dd/Build/Products/Release-iphonesimulator/spmbare.app/pushy_build_time.txt"
