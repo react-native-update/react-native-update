@@ -1,0 +1,154 @@
+name: expo-ios-colab
+
+# The iOS jobs of expo-build on Google Colab VMs (Linux) instead of hosted macOS
+# runners, see e2e_ios_colab.yml. On trial next to them, so it is not part of
+# native-gate. A bare React Native app: swiftpm_colab.yml.
+on:
+  pull_request:
+    branches:
+      - '**'
+    paths: &paths
+      - '.github/workflows/expo_ios_colab.yml'
+      - '.github/actions/e2e-common/**'
+      - '.gitmodules'
+      - 'package.json'
+      - 'react-native-update.podspec'
+      - 'Package.swift'
+      - 'react-native.config.js'
+      - 'expo-module.config.json'
+      - 'src/Native*.ts'
+      - 'ios/Expo/**'
+      - 'ios/RCTPushy/*.h'
+      - 'ios/include/**'
+      - 'spm/**'
+      - 'ios/PrivacyInfo.xcprivacy'
+      - 'Example/expoUsePushy/**'
+  push:
+    branches:
+      - master
+    paths: *paths
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  EXPO_DIR: Example/expoUsePushy
+  # As in expo_build.yml.
+  SWIFTPM_TEMPLATE: expo-template-bare-minimum@59.0.7
+
+jobs:
+  expo-ios:
+    name: expo-build (ios, Colab)
+    # The dispatcher ignores forks; without this their job would stay queued.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # One label of this run's own, see e2e_ios_colab.yml.
+    runs-on: "colab-ios-build-${{ github.run_id }}-${{ github.run_attempt }}-pods"
+    timeout-minutes: 45
+    steps:
+      - name: Checkout react-native-update
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Expo example
+        # Node/Bun, the example's dependencies and the local
+        # react-native-update link (the same copy an npm install ships).
+        uses: ./.github/actions/e2e-common
+        with:
+          project-dir: ${{ env.EXPO_DIR }}
+          install-cli: 'false'
+          bun-cache-scope: -expo
+          bun-cache-key-suffix: -${{ hashFiles('Example/expoUsePushy/bun.lock') }}
+
+      - name: Install CocoaPods dependencies
+        env:
+          LANG: en_US.UTF-8
+        run: cd "$EXPO_DIR/ios" && colab-ios run pod install
+
+      - name: Assert the Expo integration was selected
+        # A silent fallback to the bare-RN pod (detection failed) would still
+        # build; fail instead, as users on that path would get no Expo hook.
+        run: |
+          set -euo pipefail
+          grep -F 'react-native-update/Expo' "$EXPO_DIR/ios/Podfile.lock"
+          grep -F 'EXPO_SUPPORTS_BUNDLEURL' \
+            "$EXPO_DIR/ios/Pods/Target Support Files/react-native-update/react-native-update.release.xcconfig"
+          # Expo autolinking found expo-module.config.json and registered the
+          # bundle URL handler.
+          grep -F 'ExpoPushyReactDelegateHandler' \
+            "$EXPO_DIR/ios/Pods/Target Support Files/Pods-expoUsePushy/ExpoModulesProvider.swift"
+
+      - name: Build (Release, simulator)
+        run: colab-ios build "$EXPO_DIR" --release
+
+  expo-ios-swiftpm:
+    name: expo-build (ios, SwiftPM, Colab)
+    # The dispatcher ignores forks; without this their job would stay queued.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # One label of this run's own, see e2e_ios_colab.yml.
+    runs-on: "colab-ios-build-${{ github.run_id }}-${{ github.run_attempt }}-spm"
+    timeout-minutes: 45
+    steps:
+      - name: Checkout react-native-update
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Create an Expo project on the packed library
+        # Installs the npm tarball, so a file missing from package.json
+        # `files` fails here. Outside the checkout: Expo would otherwise take
+        # the repository for the project's workspace root.
+        run: |
+          set -euo pipefail
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          npx --yes create-expo-app@latest spmapp --template "$SWIFTPM_TEMPLATE" --no-install
+          cd spmapp
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/react-native-update-*.tgz
+          node -e "
+            const fs = require('fs');
+            const app = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+            app.expo.ios = { ...app.expo.ios, bundleIdentifier: 'dev.rnupdate.spmapp', useCocoaPods: false };
+            fs.writeFileSync('app.json', JSON.stringify(app, null, 2));
+          "
+          CI=1 npx expo prebuild --platform ios --no-install --clean
+          # Expo leaves this step out on Linux and prints it. It evaluates the
+          # packages' manifests with swift.
+          colab-ios run node node_modules/react-native/scripts/setup-apple-spm.js add --deintegrate \
+            --product-name spmapp --yes --config-command '["node","--no-warnings","--eval","require('\''expo/bin/autolinking'\'')","expo-modules-autolinking","react-native-config","--json","--platform","ios"]'
+          colab-ios linux-tools .
+
+      - name: Assert both packages are linked
+        # React Native links the native module, Expo's plugin the Swift glue.
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/spmapp/ios/build/generated/autolinking"
+          grep -F '.product(name: "RNUpdate", package: "RNUpdate")' Package.swift
+          grep -F '.product(name: "react-native-update", package: "react-native-update")' Package.swift
+          grep -F 'react_native_update::ExpoPushyReactDelegateHandler' expo/ExpoModulesProvider.swift
+
+      - name: Build (Release, simulator)
+        # No -sdk: it would also build Expo's macro plugin, which runs on the
+        # Mac, for the simulator.
+        run: |
+          set -o pipefail
+          cd "$RUNNER_TEMP/spmapp/ios"
+          scheme="$(basename ./*.xcodeproj .xcodeproj)"
+          colab-ios run xcodebuild -project "$scheme.xcodeproj" -scheme "$scheme" \
+            -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build \
+            | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E '(error|warning: .*RCTPushy|BUILD (SUCCEEDED|FAILED))' || true
+          grep -q 'BUILD SUCCEEDED' "$RUNNER_TEMP/xcodebuild.log"
+          # The CLI rejects an IPA without the stamp in the app's root.
+          grep -Eq '^[0-9]+$' "$RUNNER_TEMP/dd/Build/Products/Release-iphonesimulator/$scheme.app/pushy_build_time.txt"
