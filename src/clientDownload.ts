@@ -20,6 +20,7 @@ import {
   type DownloadPlan,
   type DownloadStrategyType,
   isMirrorRetryableCode,
+  mirrorProbeDelay,
   slowSwitchPolicy,
 } from './updateFlowCore';
 import { computeProgress, log, testUrls, warn } from './utils';
@@ -112,12 +113,13 @@ export class Downloader {
    */
   private rankDownloadUrls = async (
     urls: string[] | undefined,
-    redirects: Map<string, string>
+    redirects: Map<string, string>,
+    probeDelayMs: number | undefined
   ): Promise<string[]> => {
     if (!urls?.length) {
       return [];
     }
-    const winner = await testUrls(urls, undefined, (finalUrl, url) =>
+    const winner = await testUrls(urls, probeDelayMs, (finalUrl, url) =>
       redirects.set(finalUrl, url)
     );
     const ordered: string[] = [];
@@ -266,7 +268,8 @@ export class Downloader {
     // follows, and once per update, retries and strategies included. '' when
     // the native side cannot do it or the server turned it off. Probing and
     // order do not depend on it: a launch that must not switch any more has to
-    // do exactly what it did before there was switching.
+    // do exactly what it did before there was switching. Only the server can
+    // ask for a longer wait between probes (mirrorProbeDelay).
     const slowSwitch =
       supportedSlowSwitchVersion >= 1 ? slowSwitchPolicy(updateInfo) : '';
     // The configured URL of the mirror that was given up.
@@ -323,7 +326,13 @@ export class Downloader {
           // the native cold-start path already behaves this way.
           let orderedUrls = rankedUrls.get(type);
           if (!orderedUrls) {
-            orderedUrls = await this.rankDownloadUrls(urls, redirects);
+            orderedUrls = await this.rankDownloadUrls(
+              urls,
+              redirects,
+              // Once a mirror was given up the order no longer keeps it first,
+              // so there is nothing to wait for.
+              slowMirror ? undefined : mirrorProbeDelay(updateInfo)
+            );
             rankedUrls.set(type, orderedUrls);
           }
           if (slowMirror) {

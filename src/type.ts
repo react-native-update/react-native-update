@@ -44,6 +44,12 @@ export interface SlowSwitchPolicy {
   minRemainingMs?: number;
   /** Whether to report per-mirror download speeds. */
   report?: boolean;
+  /**
+   * How long JS waits for a mirror's HEAD probe before probing the next one.
+   * Sent when the next one costs more and is only for downloads the first is
+   * too slow for. Read by JS alone.
+   */
+  probeDelayMs?: number;
 }
 
 interface RootResult {

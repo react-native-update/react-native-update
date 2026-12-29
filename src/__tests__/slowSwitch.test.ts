@@ -323,6 +323,122 @@ describe('an older native module', () => {
   });
 });
 
+describe("the server's wait between probes", () => {
+  // The first mirror answers its probe after `answerMs` on a clock that only
+  // advances with the timers, so no test really waits.
+  const run = async (
+    slowSwitch: unknown,
+    answerMs: number,
+    {
+      native = 1,
+      status = 200,
+      outcomes = [undefined],
+    }: { native?: number; status?: number; outcomes?: Outcome[] } = {}
+  ) => {
+    const { client, calls } = await setup(outcomes, {
+      native,
+      head: (url) => ({ status: url.startsWith(A) ? status : 200, url }),
+    });
+    const probes: [string, number][] = [];
+    const respond = globalThis.fetch;
+    let now = 0;
+    let timers: { at: number; run: () => void }[] = [];
+    const at = (ms: number, run: () => void) => {
+      const timer = { at: now + ms, run };
+      timers.push(timer);
+      return timer;
+    };
+    const { clearTimeout } = globalThis;
+    globalThis.setTimeout = ((run: () => void, ms = 0) =>
+      at(ms, run)) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = ((timer: unknown) => {
+      timers = timers.filter((other) => other !== timer);
+    }) as typeof clearTimeout;
+    globalThis.fetch = ((url: string, init: any = {}) => {
+      if (init.method !== 'HEAD') {
+        return respond(url, init);
+      }
+      probes.push([url, now]);
+      return new Promise((resolve) =>
+        at(url.startsWith(A) ? answerMs : 1, () => resolve(respond(url, init)))
+      );
+    }) as unknown as typeof fetch;
+    try {
+      let done = false;
+      const download = client
+        .downloadUpdate(update({ slowSwitch }))
+        .finally(() => {
+          done = true;
+        });
+      while (!done) {
+        await new Promise((resolve) => realSetTimeout(resolve, 0));
+        const next = timers.sort((a, b) => a.at - b.at).shift();
+        if (next) {
+          now = next.at;
+          next.run();
+        }
+      }
+      await download;
+    } finally {
+      globalThis.clearTimeout = clearTimeout;
+    }
+    return { calls, probes };
+  };
+  const firstDownload = async (...args: Parameters<typeof run>) => {
+    const { calls, probes } = await run(...args);
+    return { url: calls[0][1], probed: probes.length };
+  };
+  const first = { url: `${A}/d`, probed: 1 };
+  const second = { url: `${B}/d`, probed: 2 };
+  const patient = { enabled: true, probeDelayMs: 4000 };
+
+  test('without one the next mirror is probed after a second', async () => {
+    expect(await firstDownload({ enabled: true }, 900)).toEqual(first);
+    expect(await firstDownload({ enabled: true }, 3000)).toEqual(second);
+    expect(await firstDownload(undefined, 3000)).toEqual(second);
+  });
+
+  test('a first mirror that answers within it is used, on older native modules too', async () => {
+    expect(await firstDownload(patient, 3000)).toEqual(first);
+    expect(await firstDownload(patient, 3000, { native: 0 })).toEqual(first);
+    expect(await firstDownload(patient, 4500)).toEqual(second);
+  });
+
+  test('an unusable one, or switching turned off, leaves the default', async () => {
+    for (const probeDelayMs of [0, -1, '4000', null, Number.NaN]) {
+      expect(
+        await firstDownload({ enabled: true, probeDelayMs }, 3000)
+      ).toEqual(second);
+    }
+    expect(await firstDownload({ ...patient, enabled: false }, 3000)).toEqual(
+      second
+    );
+  });
+
+  test('a first mirror that fails its probe is left at once', async () => {
+    const { calls, probes } = await run(patient, 20, { status: 503 });
+    expect(probes).toEqual([
+      [`${A}/d`, 0],
+      [`${B}/d`, 20],
+    ]);
+    expect(calls[0][1]).toBe(`${B}/d`);
+  });
+
+  test('it ends once a mirror was given up, which goes last anyway', async () => {
+    const { calls, probes } = await run(patient, 3000, {
+      outcomes: [slow, unapplied, undefined],
+    });
+    expect(calls.map(([type, url]) => [type, url])).toEqual([
+      ['diff', `${A}/d`],
+      ['diff', `${B}/d`],
+      ['full', `${B}/f`],
+    ]);
+    const [, full, next] = probes;
+    expect([full[0], next[0]]).toEqual([`${A}/f`, `${B}/f`]);
+    expect(next[1] - full[1]).toBe(1000);
+  });
+});
+
 describe('the supportedSlowSwitchVersion constant', () => {
   const constants = {
     currentVersionInfo: '{}',

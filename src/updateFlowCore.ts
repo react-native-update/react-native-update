@@ -385,6 +385,22 @@ export function slowSwitchPolicy(info: CheckResult): string {
     : JSON.stringify(policy);
 }
 
+/**
+ * How long the server wants a mirror's HEAD probe waited for before the next
+ * mirror is probed too; undefined for the default. It holds on native modules
+ * that cannot give up a slow mirror as well: the order of the mirrors is the
+ * same there, and so is what the next one costs. `enabled: false` drops it with
+ * the rest of the policy.
+ */
+export function mirrorProbeDelay(info: CheckResult): number | undefined {
+  const delay: unknown = slowSwitchPolicy(info)
+    ? info.slowSwitch?.probeDelayMs
+    : undefined;
+  return typeof delay === 'number' && Number.isFinite(delay) && delay > 0
+    ? delay
+    : undefined;
+}
+
 /** The host[:port] of an absolute URL, credentials dropped. */
 export const hostOf = (url: string): string => {
   const scheme = url.indexOf('://');
