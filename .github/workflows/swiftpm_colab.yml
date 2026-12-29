@@ -21,7 +21,6 @@ on:
   push:
     branches:
       - master
-      - claude/colab-ios-builds
     paths: *paths
 
 concurrency:
