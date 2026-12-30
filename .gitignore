@@ -84,3 +84,6 @@ package
 
 # Build outputs of scripts/test-patch-core.sh and scripts/test-update-flow-core.sh
 .tmp/
+
+# Claude Code personal settings
+.claude/settings.local.json
