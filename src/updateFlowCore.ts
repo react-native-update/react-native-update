@@ -455,12 +455,14 @@ export interface UpdateIdentity {
   refusedVersions?: readonly string[];
 }
 
-/** The version is already running, or this binary cannot run it. */
-const nothingToInstall = (hash: unknown, identity: UpdateIdentity): boolean =>
+const isRunning = (hash: unknown, identity: UpdateIdentity): boolean =>
   typeof hash === 'string' &&
   hash.length > 0 &&
-  (hash === identity.currentVersion ||
-    !!identity.refusedVersions?.includes(hash));
+  hash === identity.currentVersion;
+
+/** This binary cannot run the version. */
+const isRefused = (hash: unknown, identity: UpdateIdentity): boolean =>
+  typeof hash === 'string' && !!identity.refusedVersions?.includes(hash);
 
 export function resolveCheckResult(
   rootInfo: CheckResult,
@@ -469,10 +471,16 @@ export function resolveCheckResult(
 ): CheckResult {
   const { expVersion, ...rootResult } = rootInfo;
   const rollout = expVersion?.config?.rollout?.[identity.packageVersion];
-  if (rootResult.update && expVersion && typeof rollout === 'number') {
+  // A refused rollout version leaves the root version, judged on its own.
+  if (
+    rootResult.update &&
+    expVersion &&
+    typeof rollout === 'number' &&
+    !isRefused(expVersion.hash, identity)
+  ) {
     if (isInRollout(rollout, identity.uuid)) {
       log(`${expVersion.name} in ${rollout}% rollout, continue`);
-      if (nothingToInstall(expVersion.hash, identity)) {
+      if (isRunning(expVersion.hash, identity)) {
         return { upToDate: true };
       }
       const info: CheckResult = {
@@ -490,7 +498,11 @@ export function resolveCheckResult(
     }
     log(`${expVersion.name} not in ${rollout}% rollout, ignored`);
   }
-  if (rootResult.update && nothingToInstall(rootResult.hash, identity)) {
+  if (
+    rootResult.update &&
+    (isRunning(rootResult.hash, identity) ||
+      isRefused(rootResult.hash, identity))
+  ) {
     return { upToDate: true };
   }
   return rootResult;

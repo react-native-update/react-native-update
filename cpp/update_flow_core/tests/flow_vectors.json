@@ -1450,7 +1450,99 @@
       "args": [
         {
           "update": true,
+          "hash": "fixed-hash",
+          "name": "root",
+          "description": "rd",
+          "metaInfo": "rm",
+          "diff": "a.hdiff",
+          "pdiff": "b.phdiff",
+          "full": "c.ppk",
+          "paths": [
+            "cdn.example.com"
+          ],
+          "expVersion": {
+            "name": "gray",
+            "hash": "other",
+            "description": "d",
+            "metaInfo": "m",
+            "config": {
+              "rollout": {
+                "2.3.4": 63
+              }
+            }
+          }
+        },
+        {
+          "packageVersion": "2.3.4",
+          "currentVersion": "current-hash",
+          "uuid": "test1",
+          "refusedVersions": [
+            "other",
+            "root-hash"
+          ]
+        }
+      ],
+      "expected": {
+        "update": true,
+        "hash": "fixed-hash",
+        "name": "root",
+        "description": "rd",
+        "metaInfo": "rm",
+        "diff": "a.hdiff",
+        "pdiff": "b.phdiff",
+        "full": "c.ppk",
+        "paths": [
+          "cdn.example.com"
+        ]
+      }
+    },
+    {
+      "fn": "resolveCheckResult",
+      "args": [
+        {
+          "update": true,
           "hash": "root-hash",
+          "name": "root",
+          "description": "rd",
+          "metaInfo": "rm",
+          "diff": "a.hdiff",
+          "pdiff": "b.phdiff",
+          "full": "c.ppk",
+          "paths": [
+            "cdn.example.com"
+          ],
+          "expVersion": {
+            "name": "gray",
+            "hash": "other",
+            "description": "d",
+            "metaInfo": "m",
+            "config": {
+              "rollout": {
+                "2.3.4": 63
+              }
+            }
+          }
+        },
+        {
+          "packageVersion": "2.3.4",
+          "currentVersion": "current-hash",
+          "uuid": "test1",
+          "refusedVersions": [
+            "other",
+            "root-hash"
+          ]
+        }
+      ],
+      "expected": {
+        "upToDate": true
+      }
+    },
+    {
+      "fn": "resolveCheckResult",
+      "args": [
+        {
+          "update": true,
+          "hash": "current-hash",
           "name": "root",
           "description": "rd",
           "metaInfo": "rm",

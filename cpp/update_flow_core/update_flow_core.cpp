@@ -303,14 +303,13 @@ Value BuildRequestBody(const Value& input) {
   return body;
 }
 
-// The version is already running, or this binary cannot run it.
-static bool NothingToInstall(const Value& hash, const Value& identity) {
-  if (!hash.IsString() || hash.AsString().empty()) {
-    return false;
-  }
-  if (Value::StrictEquals(hash, identity.Get("currentVersion"))) {
-    return true;
-  }
+static bool IsRunning(const Value& hash, const Value& identity) {
+  return hash.IsString() && !hash.AsString().empty() &&
+         Value::StrictEquals(hash, identity.Get("currentVersion"));
+}
+
+// This binary cannot run the version.
+static bool IsRefused(const Value& hash, const Value& identity) {
   for (const Value& refused : identity.Get("refusedVersions").elements()) {
     if (Value::StrictEquals(hash, refused)) {
       return true;
@@ -331,11 +330,12 @@ Value ResolveResult(const Value& rootInfo, const Value& identity) {
   // non-object returns Undefined, mirroring optional chaining.
   const Value& rollout = expVersion.Get("config").Get("rollout").Get(
       identity.Get("packageVersion").AsString());
+  const Value& expHash = expVersion.Get("hash");
+  // A refused rollout version leaves the root version, judged on its own.
   if (rootResult.Get(FieldAvailable()).Truthy() && expVersion.Truthy() &&
-      rollout.IsNumber()) {
+      rollout.IsNumber() && !IsRefused(expHash, identity)) {
     if (IsInRollout(rollout.AsNumber(), identity.Get("uuid").AsString())) {
-      const Value& expHash = expVersion.Get("hash");
-      if (NothingToInstall(expHash, identity)) {
+      if (IsRunning(expHash, identity)) {
         Value upToDate = Value::Object();
         upToDate.Set("upToDate", Value::Bool(true));
         return upToDate;
@@ -355,8 +355,9 @@ Value ResolveResult(const Value& rootInfo, const Value& identity) {
       return info;
     }
   }
+  const Value& rootHash = rootResult.Get("hash");
   if (rootResult.Get(FieldAvailable()).Truthy() &&
-      NothingToInstall(rootResult.Get("hash"), identity)) {
+      (IsRunning(rootHash, identity) || IsRefused(rootHash, identity))) {
     Value upToDate = Value::Object();
     upToDate.Set("upToDate", Value::Bool(true));
     return upToDate;
