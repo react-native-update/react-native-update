@@ -72,6 +72,10 @@ PUSHY_HIDDEN NSError *PushyVerifyActivation(NSString *hash, PushyVerifiedActivat
     if (!PushyIsSafePathComponent(hash)) {
         return PushyErrorWithCode(pushy::error_codes::kInvalidOptions, ERROR_OPTIONS);
     }
+    // Before the install record: the refusal deleted the directory.
+    if (PushyIsRefusedVersion(hash)) {
+        return PushyIncompatibleBundleError(hash, @"refused before");
+    }
     PushyVerifiedActivation verified;
     verified.versionDir = PushyToStdString(PushyVersionDir(hash));
     verified.hash = PushyToStdString(hash);
@@ -91,13 +95,15 @@ PUSHY_HIDDEN NSError *PushyVerifyActivation(NSString *hash, PushyVerifiedActivat
     PushyWithStateLock(^{
         detail = PushyIncompatibility(hashStd);
         if (!detail.empty()) {
-            PushyRefuseVersionLocked(PushyDefaults(), hashStd, detail);
+            // Refused even when that cannot be recorded: the next launch or
+            // switch checks again.
+            PushyGuard(@"refuse version", ^{
+                PushyRefuseVersionLocked(PushyDefaults(), hashStd, detail);
+            });
         }
     });
     if (!detail.empty()) {
-        return PushyErrorWithCode(pushy::error_codes::kIncompatibleBundle,
-            [NSString stringWithFormat:@"Bundle version %@ cannot run on this binary: %@",
-                hash, PushyFromStdString(detail)]);
+        return PushyIncompatibleBundleError(hash, PushyFromStdString(detail));
     }
     if (out != NULL) {
         *out = verified;

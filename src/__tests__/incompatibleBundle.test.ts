@@ -68,13 +68,17 @@ describe('incompatible bundle', () => {
   });
 
   test('each refusal is reported once, and a 400 is harmless', async () => {
+    const markRefusedReported = mock(async (_hash: string) => {});
     const { reports } = setup({
       refusedVersions: new Set(['old', 'refused']),
       unreportedRefusals: [['refused', 'hbc 96 != 99']],
+      PushyModule: { markRefusedReported },
     });
     const logger = mock(() => {});
     await createClient({ logger });
+    await createClient();
     await flush();
+    expect(markRefusedReported.mock.calls).toEqual([['refused']]);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({
       type: 'incompatible_bundle',
@@ -85,6 +89,49 @@ describe('incompatible bundle', () => {
     expect(logger).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'incompatibleBundle' })
     );
+  });
+
+  test('a refusal the native side cannot settle waits for a later launch', async () => {
+    const { reports } = setup({
+      unreportedRefusals: [['refused', 'hbc 96 != 99']],
+      PushyModule: {
+        markRefusedReported: async () => {
+          throw new Error('disk full');
+        },
+      },
+    });
+    await createClient();
+    await flush();
+    expect(reports).toEqual([]);
+  });
+
+  test('a download refused natively is no update, and no failure', async () => {
+    const refuse = mock(() =>
+      Promise.reject(new Error('[INCOMPATIBLE_BUNDLE] refused before'))
+    );
+    const { reports, refusedVersions } = setup({
+      PushyModule: {
+        downloadPatchFromPpk: refuse,
+        downloadPatchFromPackage: refuse,
+        downloadFullUpdate: refuse,
+      },
+    });
+    const { client } = await createClient({ maxRetries: 3 });
+    expect(
+      await client.downloadUpdate({
+        update: true,
+        hash: 'refused',
+        diff: 'refused.diff',
+        pdiff: 'refused.pdiff',
+        full: 'refused.ppk',
+        paths: ['cdn.example.com', 'cdn2.example.com'],
+      })
+    ).toBeUndefined();
+    await flush();
+    expect(refuse).toHaveBeenCalledTimes(1);
+    expect(reports).toEqual([]);
+    expect([...refusedVersions]).toEqual(['refused']);
+    expect(await client.checkUpdate()).toEqual({ upToDate: true });
   });
 
   for (const method of ['switchVersion', 'switchVersionLater'] as const) {
@@ -138,10 +185,12 @@ describe('incompatible bundle', () => {
 const harmony = (
   state: Record<string, unknown>,
   bundles: Record<string, number>,
-  embedded: number | Error
+  embedded: number | Error,
+  { modifiedTime = 7, failing = '' } = {}
 ) => {
   const values = new Map<string, unknown>([['uuid', 'u']]);
   const removed: string[] = [];
+  const verifyInstall = mock(async () => {});
   let stored: Record<string, any> = {
     firstTime: false,
     firstTimeOk: true,
@@ -154,6 +203,7 @@ const harmony = (
     return job({ fd: 1, offset: 0, length: 100 });
   });
   const scheduled: string[] = [];
+  const fetched: string[] = [];
   const schema = harmonyStoreSchema();
   const resolveLaunch = mock((s: typeof stored) => {
     const brokenFirstLoad = !s.firstTime && !s.firstTimeOk;
@@ -186,10 +236,20 @@ const harmony = (
      context.trace = () => {};
      context.flushStore = async () => {};
      context.getPackageVersion = () => '2.0';
-     context.getBundleModifiedTime = () => 7;
+     context.getBundleModifiedTime = () => modifiedTime;
+     context.hasDownloadedVersion = () => false;
      context;`,
     {
       ...schema,
+      modifiedTime,
+      PPK_DELTA_SUFFIX: '.ppk.patch',
+      PACKAGE_DELTA_SUFFIX: '.app.patch',
+      DownloadTaskParams: class {},
+      DownloadTask: class {
+        execute = async (params: { hash: string }) => {
+          fetched.push(params.hash);
+        };
+      },
       readState: () => ({ ...stored }),
       writeState: (_store: unknown, next: typeof stored) => {
         stored = { ...next };
@@ -211,7 +271,7 @@ const harmony = (
         Object.assign(new Error(message), { code }),
       toPushyError: (error: unknown) => error,
       assertSafePathComponent: (hash: string) => hash,
-      verifyInstallForActivation: async () => {},
+      verifyInstallForActivation: verifyInstall,
       scheduleNativeSync: (_context: unknown, rolledBack: string) =>
         scheduled.push(rolledBack),
       withRawFd: async (...args: [unknown, string, unknown]) =>
@@ -229,14 +289,19 @@ const harmony = (
             ? `hbc ${bundle} != ${version}`
             : '';
         },
-        addRefusedVersion: (text: string, hash: string, detail: string) =>
-          JSON.stringify({ [hash]: detail, ...JSON.parse(text || '{}') }),
-        markRefusedReported: (text: string) =>
-          JSON.stringify(
-            Object.fromEntries(
-              Object.keys(JSON.parse(text)).map((hash) => [hash, ''])
-            )
-          ),
+        addRefusedVersion: (text: string, hash: string, detail: string) => {
+          if (failing === 'record') {
+            throw new Error('no record');
+          }
+          return JSON.stringify({
+            [hash]: detail,
+            ...JSON.parse(text || '{}'),
+          });
+        },
+        isRefusedVersion: (text: string, hash: string) =>
+          hash in JSON.parse(text || '{}'),
+        markRefusedReported: (text: string, hash: string) =>
+          JSON.stringify({ ...JSON.parse(text), [hash]: '' }),
         runStateCore: (op: number, s: typeof stored, hash: string) => {
           if (op === 6) {
             return resolveLaunch(s);
@@ -249,6 +314,9 @@ const harmony = (
             };
           }
           expect(op).toBe(7);
+          if (failing === 'state') {
+            throw new Error('no state');
+          }
           const last = s.lastVersion === hash ? '' : s.lastVersion;
           return s.currentVersion === hash
             ? {
@@ -265,13 +333,23 @@ const harmony = (
   ) as {
     getBundleUrl(): string;
     switchVersion(hash: string): Promise<void>;
-    consumeRefusedVersions(): string;
+    refusedVersions(): string;
+    markRefusedReported(hash: string): Promise<void>;
+    downloadFullUpdate(url: string, hash: string): Promise<void>;
+    downloadPatchFromPackage(url: string, hash: string): Promise<void>;
+    downloadPatchFromPpk(
+      url: string,
+      hash: string,
+      origin: string
+    ): Promise<void>;
   };
   return {
     context,
     values,
     removed,
+    verifyInstall,
     scheduled,
+    fetched,
     readEmbedded,
     state: () => stored,
   };
@@ -290,22 +368,79 @@ describe('incompatible bundle on harmony', () => {
     await flush();
     expect(h.removed).toEqual(['/root/bad']);
     expect(h.values.get('bytecodeVersionCache')).toBe('2.0|7|99');
-    // Reported the first time only, and the embedded version is cached.
-    expect(h.context.consumeRefusedVersions()).toBe('{"bad":"hbc 96 != 99"}');
-    expect(h.context.consumeRefusedVersions()).toBe('{"bad":""}');
+    // Handed out until JS reports it, and the embedded version is cached.
+    expect(h.context.refusedVersions()).toBe('{"bad":"hbc 96 != 99"}');
+    expect(h.context.refusedVersions()).toBe('{"bad":"hbc 96 != 99"}');
+    await h.context.markRefusedReported('bad');
+    expect(h.context.refusedVersions()).toBe('{"bad":""}');
     h.context.getBundleUrl();
     expect(h.readEmbedded).toHaveBeenCalledTimes(1);
   });
 
   test('a switch to it is refused with its own code', async () => {
     const h = harmony({ currentVersion: 'good' }, { bad: 96, good: 99 }, 99);
+    h.values.set('hash_bad', '{}');
     await expect(h.context.switchVersion('bad')).rejects.toMatchObject({
       code: 'INCOMPATIBLE_BUNDLE',
     });
     expect(h.state().currentVersion).toBe('good');
     await flush();
     expect(h.removed).toEqual(['/root/bad']);
+    expect(h.values.has('hash_bad')).toBe(false);
+    // The directory is gone: the record check would reject with another code.
+    expect(h.verifyInstall).toHaveBeenCalledTimes(1);
+    await expect(h.context.switchVersion('bad')).rejects.toMatchObject({
+      code: 'INCOMPATIBLE_BUNDLE',
+    });
+    expect(h.verifyInstall).toHaveBeenCalledTimes(1);
     await h.context.switchVersion('good');
+  });
+
+  test('a refused version is not downloaded, any other is', async () => {
+    const h = harmony({}, {}, 99);
+    h.values.set('refusedVersions', '{"bad":""}');
+    for (const download of [
+      () => h.context.downloadFullUpdate('u', 'bad'),
+      () => h.context.downloadPatchFromPackage('u', 'bad'),
+      () => h.context.downloadPatchFromPpk('u', 'bad', 'good'),
+    ]) {
+      await expect(download()).rejects.toMatchObject({
+        code: 'INCOMPATIBLE_BUNDLE',
+      });
+    }
+    expect(h.fetched).toEqual([]);
+    await h.context.downloadFullUpdate('u', 'other');
+    // An unreadable record holds nothing back.
+    h.values.set('refusedVersions', '{');
+    await h.context.downloadFullUpdate('u', 'bad');
+    expect(h.fetched).toEqual(['other', 'bad']);
+  });
+
+  test('a refusal that cannot be recorded is one all the same', async () => {
+    const state = { currentVersion: 'bad', lastVersion: 'good' };
+    const bundles = { bad: 96, good: 99 };
+    const record = harmony(state, bundles, 99, { failing: 'record' });
+    expect(record.context.getBundleUrl()).toBe('/root/good/bundle.harmony.js');
+    // Not even out of the state: the packaged bundle, nothing consumed.
+    const stuck = harmony({ ...state, firstTime: true }, bundles, 99, {
+      failing: 'state',
+    });
+    expect(stuck.context.getBundleUrl()).toBe('');
+    expect(stuck.state()).toMatchObject({ ...state, firstTime: true });
+    expect(stuck.scheduled).toEqual(['']);
+    await expect(stuck.context.switchVersion('bad')).rejects.toMatchObject({
+      code: 'INCOMPATIBLE_BUNDLE',
+    });
+  });
+
+  test('no binary identity, no cached embedded version', async () => {
+    const h = harmony({ currentVersion: 'v' }, { v: 99 }, 99, {
+      modifiedTime: 0,
+    });
+    // What an older binary could have left under that key.
+    h.values.set('bytecodeVersionCache', '2.0|0|96');
+    expect(h.context.getBundleUrl()).toBe('/root/v/bundle.harmony.js');
+    expect(h.values.get('bytecodeVersionCache')).toBe('2.0|0|96');
   });
 
   for (const [what, bundle, embedded] of [

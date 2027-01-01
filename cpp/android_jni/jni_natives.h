@@ -22,7 +22,8 @@ jobject RunStateCore(JNIEnv* env, jclass, jint operation, jobject state, jstring
 jint BytecodeVersionOf(JNIEnv* env, jclass, jbyteArray header);
 jstring BytecodeMismatch(JNIEnv* env, jclass, jstring bundle_path, jint embedded_version);
 jstring BytecodeAddRefused(JNIEnv* env, jclass, jstring refused, jstring hash, jstring detail);
-jstring BytecodeMarkReported(JNIEnv* env, jclass, jstring refused);
+jboolean BytecodeIsRefused(JNIEnv* env, jclass, jstring refused, jstring hash);
+jstring BytecodeMarkReported(JNIEnv* env, jclass, jstring refused, jstring hash);
 jobjectArray ApplyArchiveDelta(JNIEnv* env, jclass, jint patch_type, jobjectArray entry_names, jbyteArray manifest_json, jstring source_root, jstring target_root, jstring origin_bundle_path, jstring bundle_patch_path, jstring bundle_output_path, jboolean host_copies_resources);
 void CleanupOldEntries(JNIEnv* env, jclass, jstring root_dir, jobjectArray keep_names, jint max_age_days, jstring trash_dir);
 jstring FlowPrepareRound(JNIEnv* env, jclass, jstring config_json, jstring env_json, jdouble random_sample);

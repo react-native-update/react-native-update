@@ -10,8 +10,8 @@ export interface Spec extends TurboModule {
     /**
      * JSON object {"<hash>": detail} of the downloaded versions this binary
      * cannot run (cpp/patch_core/bytecode_check.h); the detail is non-empty
-     * only the first time a refusal is handed to JS. '' when there are none,
-     * absent on older native modules.
+     * until markRefusedReported. '' when there are none, absent on older
+     * native modules.
      */
     refusedVersions?: string;
     buildTime: string;
@@ -58,6 +58,12 @@ export interface Spec extends TurboModule {
    * is unaffected (§10.3). Older native modules lack this method.
    */
   markJsCheckCompleted(config: string): Promise<void>;
+  /**
+   * JS is about to report this refusedVersions entry: later launches hand it
+   * out without its detail. Settles once that is persisted. Comes with the
+   * refusedVersions constant.
+   */
+  markRefusedReported(hash: string): Promise<void>;
   reloadUpdate(options: { hash: string }): Promise<void>;
   restartApp(): Promise<void>;
   setNeedUpdate(options: { hash: string }): Promise<void>;

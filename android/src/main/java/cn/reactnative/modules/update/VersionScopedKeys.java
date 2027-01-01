@@ -19,7 +19,7 @@ final class VersionScopedKeys {
     // state store besides the state fields (scripts/contract.ts storedItems;
     // the cache store is cleared on both, every other item survives both: the
     // uuid, the native config, the round breadcrumb, the embedded-bundle caches).
-    static final String[] RESET_KEYS = {StoreSchema.KEY_FIRST_LOAD_MARKER, StoreSchema.KEY_REFUSED_VERSIONS};
+    static final String[] RESET_KEYS = {StoreSchema.KEY_FIRST_LOAD_MARKER};
     static final String[] RESET_PREFIXES = {StoreSchema.KEY_HASH_INFO};
     static final String[] UPGRADE_KEYS = {StoreSchema.KEY_FIRST_LOAD_MARKER, StoreSchema.KEY_REFUSED_VERSIONS};
     static final String[] UPGRADE_PREFIXES = {StoreSchema.KEY_HASH_INFO};

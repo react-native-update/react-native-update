@@ -51,7 +51,8 @@ export const KEY_BUNDLE_HASH_CACHE = 'bundleHashCache';
 // bundle, kept like the bundle hash cache. Never stored when unknown.
 export const KEY_BYTECODE_VERSION_CACHE = 'bytecodeVersionCache';
 // The downloaded versions this binary cannot run (cpp/patch_core/
-// bytecode_check.h): treated as no update, reported once by JS.
+// bytecode_check.h): treated as no update, reported once by JS. A property
+// of binary and bundle, so a reset keeps them.
 export const KEY_REFUSED_VERSIONS = 'refusedVersions';
 // </generated:store-schema>
 

@@ -91,6 +91,7 @@ static void MaybeThrow(void) {
 // Makes every write to that store throw, as a full disk or a sandbox denial
 // surfaces from the preferences daemon.
 static id failWritesOn = nil;
+static NSString *failWritesOfKey = nil;
 // Makes that store's snapshot throw (the migration's first read).
 static id failSnapshotOn = nil;
 
@@ -125,7 +126,7 @@ static void ObserveWrite(void) {
 }
 - (void)setObject:(id)value forKey:(NSString *)key {
     ObserveWrite();
-    if (self == failWritesOn) {
+    if (self == failWritesOn || [key isEqual:failWritesOfKey]) {
         [NSException raise:NSInternalInconsistencyException format:@"write failed"];
     }
     _values[key] = value;
@@ -210,11 +211,23 @@ Status CleanupOldEntries(const std::string&, const std::vector<std::string>&,
 + (NSString *)buildTime;
 + (NSString *)downloadDir;
 - (void)resetToPackagedBundle:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject;
+- (void)markRefusedReported:(NSString *)hash resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject;
 @end
+
+typedef NS_ENUM(NSInteger, PushyType) {
+    PushyTypeFullDownload = 1,
+    PushyTypePatchFromPackage = 2,
+    PushyTypePatchFromPpk = 3,
+};
+static NSString *PushyOptionString(NSDictionary *options, NSString *key) { return options[key]; }
 
 @interface RCTPushyInstaller : NSObject
 + (BOOL)switchVersion:(NSString *)hash error:(NSError **)error;
 + (void)removeRefusedVersion:(NSString *)hash;
++ (void)fetch:(PushyType)type
+      options:(NSDictionary *)options
+     progress:(void (^)(long long, long long))progress
+     callback:(void (^)(NSError *error))callback;
 @end
 
 @interface RCTPushyOrchestrator : NSObject
@@ -317,7 +330,18 @@ static dispatch_time_t TestLaunchDeadline(dispatch_time_t when, int64_t delta) {
 #include "pushy.inc"
 @end
 
+static NSString *const ERROR_FILE_OPERATION = @"file operation error";
+static int fetchesStarted;
 @implementation RCTPushyInstaller
++ (void)fetchUnguarded:(PushyType)type
+               options:(NSDictionary *)options
+              progress:(void (^)(long long, long long))progress
+              callback:(void (^)(NSError *error))callback
+{
+    (void)type; (void)options; (void)progress;
+    ++fetchesStarted;
+    callback(nil);
+}
 #include "installer.inc"
 @end
 
@@ -384,6 +408,7 @@ static void SetUp(Order selected) {
     networkPath = YES;
     testDefaults = [TestDefaults new];
     testCacheDefaults = [TestDefaults new];
+    fetchesStarted = 0;
     engine = [RCTPushy new];
     root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSString *versionDir = [[RCTPushy downloadDir] stringByAppendingPathComponent:@"B"];
@@ -829,6 +854,15 @@ static void IncompatibleBundle(void) {
     NSFileManager *files = NSFileManager.defaultManager;
     NSString *badDir = InstallVersion(@"bad", Bytecode(96));
     InstallVersion(@"good", Bytecode(99));
+    auto forget = ^{
+        PushyWithStateLock(^{ [testDefaults removeObjectForKey:keyRefusedVersions]; });
+    };
+    auto fetch = ^NSString *(PushyType type, NSString *hash) {
+        __block NSString *code = @"none";
+        [RCTPushyInstaller fetch:type options:@{@"hash": hash} progress:nil
+                        callback:^(NSError *failure) { code = failure.domain; }];
+        return code;
+    };
     NSError *error = nil;
     NSString *rolledBack = nil;
 
@@ -848,13 +882,45 @@ static void IncompatibleBundle(void) {
 
     // Activation: JS and the native round share the gate.
     SetState("good", "", false, true);
+    PushyWithStateLock(^{
+        [testDefaults setObject:@"{\"name\":\"bad\"}" forKey:PushyHashInfoKey(@"bad")];
+    });
     Expect(![RCTPushyInstaller switchVersion:@"bad" error:&error], "refuse a switch");
     Expect([error.domain isEqual:@(pushy::error_codes::kIncompatibleBundle)], "its own code");
     Expect(State().current_version == "good" && State().first_time_ok, "state is untouched");
     Expect([Value(keyRefusedVersions) isEqual:@"{\"bad\":\"hbc 96 != 99\"}"], "remembered");
     drainFiles();
     Expect(![files fileExistsAtPath:badDir], "the refused version is deleted");
+    Expect(Value(PushyHashInfoKey(@"bad")) == nil, "and its info");
+    Expect(![RCTPushyInstaller switchVersion:@"bad" error:&error] &&
+           [error.domain isEqual:@(pushy::error_codes::kIncompatibleBundle)],
+           "a second attempt, its directory gone, has the same code");
+    for (PushyType type : {PushyTypeFullDownload, PushyTypePatchFromPackage, PushyTypePatchFromPpk}) {
+        Expect([fetch(type, @"bad") isEqual:@(pushy::error_codes::kIncompatibleBundle)],
+               "a refused version is not fetched");
+    }
+    Expect(fetchesStarted == 0, "nothing reached the downloader");
+    Expect(fetch(PushyTypeFullDownload, @"other") == nil && fetchesStarted == 1,
+           "any other version is fetched");
     Expect([RCTPushyInstaller switchVersion:@"good" error:&error], "the same version activates");
+
+    // Handed out until JS takes over the report; the refusal itself stays.
+    __block BOOL marked = NO;
+    [engine markRefusedReported:@"bad" resolver:^(id) { marked = YES; }
+                       rejecter:^(NSString *, NSString *, NSError *) {}];
+    Expect(marked && [Value(keyRefusedVersions) isEqual:@"{\"bad\":\"\"}"], "reported");
+    failWritesOn = testDefaults;
+    marked = YES;
+    [engine markRefusedReported:@"bad" resolver:^(id) {}
+                       rejecter:^(NSString *, NSString *, NSError *) { marked = NO; }];
+    failWritesOn = nil;
+    Expect(!marked, "a report that cannot be recorded is not made");
+    StartReset();
+    Await(resetFinished, "reset finished");
+    Expect([Value(keyRefusedVersions) isEqual:@"{\"bad\":\"\"}"], "a reset keeps the refusals");
+    forget();
+    InstallVersion(@"good", Bytecode(99));
+    SetState("good", "", false, true);
     InstallVersion(@"bad", Bytecode(96));
     BOOL activated = YES;
     Expect(![RCTPushyOrchestrator commitRoundWithGeneration:0 configGeneration:0
@@ -885,6 +951,30 @@ static void IncompatibleBundle(void) {
     SetState("good", "bad", false, false);
     Expect([LaunchedVersion(&rolledBack) isEqual:@""], "skip the refused last version");
     Expect([rolledBack isEqual:@"good"], "the rollback itself is kept");
+
+    // A refusal that cannot be recorded is one all the same.
+    forget();
+    drainFiles();
+    InstallVersion(@"bad", Bytecode(96));
+    SetState("good", "", false, true);
+    failWritesOfKey = keyRefusedVersions;
+    Expect(![RCTPushyInstaller switchVersion:@"bad" error:&error] &&
+           [error.domain isEqual:@(pushy::error_codes::kIncompatibleBundle)],
+           "refuse a switch without recording it");
+    InstallVersion(@"bad", Bytecode(96));
+    SetState("bad", "good", true, false);
+    Expect([LaunchedVersion(&rolledBack) isEqual:@"good"], "launch without recording it");
+    failWritesOfKey = nil;
+    drainFiles();
+    // Nor does one that cannot even leave the state run.
+    InstallVersion(@"bad", Bytecode(96));
+    SetState("bad", "good", true, false);
+    failWritesOn = testDefaults;
+    Expect([LaunchedVersion(&rolledBack) isEqual:@""], "the packaged bundle is launched");
+    failWritesOn = nil;
+    Expect(rolledBack == nil && Value(keyFirstLoadMarker) == nil && State().first_time &&
+           State().current_version == "bad", "nothing is consumed");
+    Expect([LaunchedVersion(&rolledBack) isEqual:@"good"], "the next launch tries again");
 
     // Cleared with the binary it was true for.
     PushyWithStateLock(^{ [testDefaults setObject:@"100" forKey:keyBuildTime]; });

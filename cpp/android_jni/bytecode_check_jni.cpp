@@ -51,10 +51,21 @@ jstring pushy::jni_natives::BytecodeAddRefused(
   });
 }
 
+jboolean pushy::jni_natives::BytecodeIsRefused(
+    JNIEnv* env, jclass, jstring refused, jstring hash) {
+  return GuardJni(env, kFailure, [&]() -> jboolean {
+    return pushy::bytecode::IsRefused(JStringToString(env, refused),
+                                      JStringToString(env, hash))
+               ? JNI_TRUE
+               : JNI_FALSE;
+  });
+}
+
 jstring pushy::jni_natives::BytecodeMarkReported(
-    JNIEnv* env, jclass, jstring refused) {
+    JNIEnv* env, jclass, jstring refused, jstring hash) {
   return GuardJni(env, kFailure, [&] {
     return ToJString(env, pushy::bytecode::MarkReported(
-                              JStringToString(env, refused)));
+                              JStringToString(env, refused),
+                              JStringToString(env, hash)));
   });
 }

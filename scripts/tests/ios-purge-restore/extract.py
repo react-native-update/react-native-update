@@ -116,7 +116,7 @@ HELPERS = [
     'PushyVersionDir', 'PushyStringIsBlank', 'PushyIsSafePathComponent',
     # The bytecode version check (over cpp/patch_core/bytecode_check.cpp).
     'PushyEmbeddedBundleCachePrefix', 'PushyEmbeddedBytecodeVersion', 'PushyIncompatibility',
-    'PushyRefuseVersionLocked',
+    'PushyRefuseVersionLocked', 'PushyIsRefusedVersion', 'PushyIncompatibleBundleError',
     # The activation gate switchVersion:error: and the round commit share.
     'PushyIsCurrentOrLastLocked', 'PushyVerifyActivation',
     'PushyVerifiedActivationUnchangedLocked',
@@ -248,8 +248,10 @@ def generate(source_dir: Path, output: Path, mutation: str | None = None) -> Non
         'helpers.inc': [locate(sources, struct, name) for name in STRUCTS] + helpers,
         'pushy.inc': [locate(sources, method, 'bundleURL'),
                       locate(sources, method, 'resolveLaunchBundleURL'),
-                      locate(sources, exported_method, 'resetToPackagedBundle')],
-        'installer.inc': [switch_version, locate(sources, method, 'removeRefusedVersion')],
+                      locate(sources, exported_method, 'resetToPackagedBundle'),
+                      locate(sources, exported_method, 'markRefusedReported')],
+        'installer.inc': [switch_version, locate(sources, method, 'removeRefusedVersion'),
+                          locate(sources, method, 'fetch')],
         # The launch wait helper precedes restorePurgedLaunch so the host's
         # dispatch seams apply to it as well.
         'orchestrator.inc': [locate(sources, function, 'PushyWaitSeconds'), restore, commit],

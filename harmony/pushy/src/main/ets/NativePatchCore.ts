@@ -108,8 +108,10 @@ interface NativePatchCoreBindings {
   bytecodeMismatch(bundlePath: string, embeddedVersion: number): string;
   /** 把 hash 加入拒绝记录(KEY_REFUSED_VERSIONS 的文本) */
   addRefusedVersion(refused: string, hash: string, detail: string): string;
-  /** 详情已交给 JS 上报后的拒绝记录 */
-  markRefusedReported(refused: string): string;
+  /** hash 是否在拒绝记录里 */
+  isRefusedVersion(refused: string, hash: string): boolean;
+  /** JS 接手上报 hash 之后的拒绝记录 */
+  markRefusedReported(refused: string, hash: string): string;
   // 完成记录(cpp/patch_core/install_record.h,与 Android/iOS 共用)。
   /** 存在性判定(启动/去重路径,不算摘要):bundle 在盘上且记录指向本版本 */
   isInstallComplete(

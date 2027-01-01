@@ -26,6 +26,7 @@ using namespace rnoh;
   X(syncNativeConfig, 1, ASYNC)         \
   X(getNativeCheckCache, 0, ASYNC)      \
   X(markJsCheckCompleted, 1, ASYNC)     \
+  X(markRefusedReported, 1, ASYNC)      \
   X(reloadUpdate, 1, ASYNC)             \
   X(restartApp, 0, ASYNC)               \
   X(setNeedUpdate, 1, ASYNC)            \

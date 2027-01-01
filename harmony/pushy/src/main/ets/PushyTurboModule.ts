@@ -176,7 +176,7 @@ export class PushyTurboModule extends UITurboModule {
     const currentBundleSha256 = this.context.currentBundleSha256(currentVersion);
     const isFirstTime = this.context.consumeFirstLoadMarker();
     const rolledBackVersion = this.context.rolledBackVersion();
-    const refusedVersions = this.context.consumeRefusedVersions();
+    const refusedVersions = this.context.refusedVersions();
     const uuid = this.context.getKv(KEY_UUID);
     const isUsingBundleUrl = this.context.getIsUsingBundleUrl();
 
@@ -277,6 +277,16 @@ export class PushyTurboModule extends UITurboModule {
       );
     }
     recordJsRound(config);
+  }
+
+  // JS 即将上报该拒绝记录:之后的启动不再给出其详情。落盘后才 resolve。
+  async markRefusedReported(hash: string): Promise<void> {
+    logger.debug(TAG, ',call markRefusedReported');
+    try {
+      await this.context.markRefusedReported(hash);
+    } catch (error) {
+      throw toPushyError(error, ERROR_FILE_OPERATION_FAILED);
+    }
   }
 
   // 原生冷启动检测落盘的原始响应缓存,JS 侧新鲜期内直接复用免二次请求

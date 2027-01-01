@@ -42,6 +42,9 @@ final class BytecodeCheck {
     /** The refused versions (StoreSchema.KEY_REFUSED_VERSIONS; null for none) with hash added. */
     static native String addRefused(String refused, String hash, String detail);
 
-    /** The refused versions once their details were handed to JS. */
-    static native String markReported(String refused);
+    /** Whether hash is one of the refused versions. */
+    static native boolean isRefused(String refused, String hash);
+
+    /** The refused versions once JS reports hash. */
+    static native String markReported(String refused, String hash);
 }

@@ -85,7 +85,7 @@ interface ClearedKeys {
 // the cache store is cleared on both, every other item survives both: the
 // uuid, the native config, the round breadcrumb, the embedded-bundle caches).
 const RESET_CLEARED: ClearedKeys = {
-  keys: [KEY_FIRST_LOAD_MARKER, KEY_REFUSED_VERSIONS],
+  keys: [KEY_FIRST_LOAD_MARKER],
   prefixes: [KEY_HASH_INFO],
 };
 const UPGRADE_CLEARED: ClearedKeys = {
@@ -460,6 +460,10 @@ export class UpdateContext {
     params.type = type;
     params.url = url;
     params.hash = assertSafePathComponent(hash);
+    // 本二进制拒绝过的版本不再下载;不在记录里的一律不拦。
+    if (this.isRefused(params.hash)) {
+      throw this.incompatibleBundleError(params.hash, 'refused before');
+    }
     return params;
   }
 
@@ -908,6 +912,10 @@ export class UpdateContext {
    */
   public async verifyActivation(hash: string): Promise<void> {
     const safeHash = assertSafePathComponent(hash);
+    // 先于安装记录:拒绝时目录已经删掉。
+    if (this.isRefused(safeHash)) {
+      throw this.incompatibleBundleError(safeHash, 'refused before');
+    }
     await verifyInstallForActivation(
       `${this.rootDir}/${safeHash}`,
       safeHash,
@@ -919,22 +927,42 @@ export class UpdateContext {
       await this.embeddedBytecodeVersion(),
     );
     if (detail) {
-      this.refuseVersion(safeHash, detail);
-      throw createPushyError(
-        ERROR_INCOMPATIBLE_BUNDLE,
-        `Bundle version ${safeHash} cannot run on this binary: ${detail}`,
-      );
+      try {
+        this.refuseVersion(safeHash, detail);
+      } catch (e) {
+        // 记不下来也照样拒绝:下次启动或切换会再检查。
+        logger.error(TAG, `cannot record refused version ${safeHash}: ${getErrorMessage(e)}`);
+      }
+      throw this.incompatibleBundleError(safeHash, detail);
     }
   }
 
+  private incompatibleBundleError(hash: string, detail: string): Error {
+    return createPushyError(
+      ERROR_INCOMPATIBLE_BUNDLE,
+      `Bundle version ${hash} cannot run on this binary: ${detail}`,
+    );
+  }
+
+  /**
+   * 缓存键里的二进制标识;读不到版本或安装时间时为 '',此时不读写缓存——
+   * 不随升级变化的键会让旧二进制的版本拒绝所有正确的更新。
+   */
   private bytecodeVersionCachePrefix(): string {
-    return `${this.getPackageVersion()}|${this.getBundleModifiedTime()}|`;
+    const packageVersion = this.getPackageVersion();
+    const modifiedTime = this.getBundleModifiedTime();
+    return packageVersion && modifiedTime
+      ? `${packageVersion}|${modifiedTime}|`
+      : '';
   }
 
   /** 缓存的内嵌 bundle 字节码版本;没有(或 debug 下恒为未知)时见返回值。 */
   private cachedBytecodeVersion(cachePrefix: string): number | undefined {
     if (UpdateContext.DEBUG) {
       return 0;
+    }
+    if (!cachePrefix) {
+      return undefined;
     }
     const cached = this.readString(KEY_BYTECODE_VERSION_CACHE);
     return cached.startsWith(cachePrefix)
@@ -943,7 +971,7 @@ export class UpdateContext {
   }
 
   private cacheBytecodeVersion(cachePrefix: string, version: number): number {
-    if (version > 0) {
+    if (version > 0 && cachePrefix) {
       this.preferences.putSync(
         KEY_BYTECODE_VERSION_CACHE,
         `${cachePrefix}${version}`,
@@ -1017,18 +1045,39 @@ export class UpdateContext {
     }
   }
 
-  /** 记下本二进制无法运行的版本:不再启动、不再提供,并排队删除其目录。 */
+  /** 本二进制是否拒绝过该版本;读不出来时为 false。 */
+  private isRefused(hash: string): boolean {
+    try {
+      return NativePatchCore.isRefusedVersion(
+        this.readString(KEY_REFUSED_VERSIONS),
+        hash,
+      );
+    } catch (e) {
+      logger.warn(TAG, `cannot read the refused versions: ${getErrorMessage(e)}`);
+      return false;
+    }
+  }
+
+  /**
+   * 记下本二进制无法运行的版本:不再启动、不再提供,并排队删除其目录。只有没能
+   * 把它移出状态时才抛出;记录与删除都是尽力而为。
+   */
   private refuseVersion(hash: string, detail: string): void {
     logger.error(TAG, `Version ${hash} cannot run on this binary: ${detail}`);
     this.runStateOperation(STATE_OP_DROP_INCOMPATIBLE, hash);
-    this.preferences.putSync(
-      KEY_REFUSED_VERSIONS,
-      NativePatchCore.addRefusedVersion(
-        this.readString(KEY_REFUSED_VERSIONS),
-        hash,
-        detail,
-      ),
-    );
+    try {
+      this.preferences.deleteSync(`${KEY_HASH_INFO}${hash}`);
+      this.preferences.putSync(
+        KEY_REFUSED_VERSIONS,
+        NativePatchCore.addRefusedVersion(
+          this.readString(KEY_REFUSED_VERSIONS),
+          hash,
+          detail,
+        ),
+      );
+    } catch (e) {
+      logger.error(TAG, `cannot remember refused version ${hash}: ${getErrorMessage(e)}`);
+    }
     this.flushInBackground('refuse version');
     this.enqueueCleanupTask(async () => {
       const state = this.getStateSnapshot();
@@ -1048,7 +1097,7 @@ export class UpdateContext {
 
   /**
    * 启动解析的第一步:在消费首启标记、选择回滚目标之前,把本二进制无法运行的
-   * 版本移出状态(不算回滚)。回滚会回到 last,所以也检查它。
+   * 版本移出状态(不算回滚)。回滚会回到 last,所以也检查它。没能移出时抛出。
    */
   private dropIncompatibleVersions(): void {
     const state = this.getStateSnapshot();
@@ -1064,20 +1113,20 @@ export class UpdateContext {
     }
   }
 
-  /**
-   * getConstants 上报的拒绝记录 {"<hash>": 详情}:详情只在第一次给出,JS 据此
-   * 每个版本只上报一次。
-   */
-  public consumeRefusedVersions(): string {
-    const refused = this.readString(KEY_REFUSED_VERSIONS);
-    if (refused) {
-      const reported = NativePatchCore.markRefusedReported(refused);
-      if (reported !== refused) {
-        this.preferences.putSync(KEY_REFUSED_VERSIONS, reported);
-        this.flushInBackground('mark refused versions reported');
-      }
-    }
-    return refused;
+  /** getConstants 给出的拒绝记录 {"<hash>": 详情},详情直到 markRefusedReported。 */
+  public refusedVersions(): string {
+    return this.readString(KEY_REFUSED_VERSIONS);
+  }
+
+  /** JS 即将上报该拒绝记录:之后的启动不再给出其详情。 */
+  public markRefusedReported(hash: string): Promise<void> {
+    return this.setKv(
+      KEY_REFUSED_VERSIONS,
+      NativePatchCore.markRefusedReported(
+        this.readString(KEY_REFUSED_VERSIONS),
+        hash,
+      ),
+    );
   }
 
   /** 内存里切换状态(不落盘);调用方负责 flush。 */
@@ -1125,7 +1174,17 @@ export class UpdateContext {
     this.trace('getBundleUrl:enter');
     let syncRolledBackVersion = '';
     try {
-      this.dropIncompatibleVersions();
+      try {
+        this.dropIncompatibleVersions();
+      } catch (e) {
+        // 状态仍指向本二进制无法运行的版本:只有内置包一定能跑。不消费首启、
+        // 不算回滚,下次启动再试。
+        logger.error(
+          TAG,
+          `cannot drop an incompatible version, launching the packaged bundle: ${getErrorMessage(e)}`,
+        );
+        return '';
+      }
       const stateBeforeLaunch = this.getStateSnapshot();
       const launchState = NativePatchCore.runStateCore(
         STATE_OP_RESOLVE_LAUNCH,

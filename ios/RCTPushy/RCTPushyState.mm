@@ -6,6 +6,7 @@
 #include <exception>
 #include "../../cpp/patch_core/bytecode_check.h"
 #include "../../cpp/patch_core/digest.h"
+#include "../../cpp/patch_core/error_codes.h"
 #include "../../cpp/patch_core/native_texts.h"
 #include "../../cpp/patch_core/stored_items.h"
 
@@ -65,7 +66,8 @@ PUSHY_HIDDEN NSString *const keyBundleHashCache = @"bundleHashCache";
 // bundle, kept like the bundle hash cache. Never stored when unknown.
 PUSHY_HIDDEN NSString *const keyBytecodeVersionCache = @"bytecodeVersionCache";
 // The downloaded versions this binary cannot run (cpp/patch_core/
-// bytecode_check.h): treated as no update, reported once by JS.
+// bytecode_check.h): treated as no update, reported once by JS. A property
+// of binary and bundle, so a reset keeps them.
 PUSHY_HIDDEN NSString *const keyRefusedVersions = @"refusedVersions";
 // </generated:store-schema>
 
@@ -75,7 +77,7 @@ PUSHY_HIDDEN NSString *const keyRefusedVersions = @"refusedVersions";
 // the cache store is cleared on both, every other item survives both: the
 // uuid, the native config, the round breadcrumb, the embedded-bundle caches).
 PUSHY_HIDDEN NSArray<NSString *> *PushyKeysClearedOnReset(void) {
-    return @[keyFirstLoadMarker, keyBinaryUpgradedMarker, keyRefusedVersions];
+    return @[keyFirstLoadMarker, keyBinaryUpgradedMarker];
 }
 PUSHY_HIDDEN NSArray<NSString *> *PushyKeyPrefixesClearedOnReset(void) {
     return @[keyHashInfo];
@@ -547,8 +549,28 @@ PUSHY_HIDDEN pushy::state::State PushyRefuseVersionLocked(NSUserDefaults *defaul
     pushy::state::State state =
         pushy::state::DropIncompatible(PushyStateFromDefaults(defaults), hash);
     PushyApplyStateToDefaults(defaults, state);
-    PushyWriteString(defaults, keyRefusedVersions, PushyFromStdString(pushy::bytecode::AddRefused(
-        PushyToStdString(PushyReadString(defaults, keyRefusedVersions)), hash, detail)));
-    [RCTPushyInstaller removeRefusedVersion:version];
+    PushyGuard(@"refused version record", ^{
+        [defaults removeObjectForKey:PushyHashInfoKey(version)];
+        PushyWriteString(defaults, keyRefusedVersions, PushyFromStdString(
+            pushy::bytecode::AddRefused(
+                PushyToStdString(PushyReadString(defaults, keyRefusedVersions)), hash, detail)));
+        [RCTPushyInstaller removeRefusedVersion:version];
+    });
     return state;
+}
+
+PUSHY_HIDDEN BOOL PushyIsRefusedVersion(NSString *hash) {
+    __block BOOL refused = NO;
+    PushyGuard(@"refused versions", ^{
+        refused = pushy::bytecode::IsRefused(
+            PushyToStdString(PushyReadString(PushyDefaults(), keyRefusedVersions)),
+            PushyToStdString(hash));
+    });
+    return refused;
+}
+
+PUSHY_HIDDEN NSError *PushyIncompatibleBundleError(NSString *hash, NSString *detail) {
+    return PushyErrorWithCode(pushy::error_codes::kIncompatibleBundle,
+        [NSString stringWithFormat:@"Bundle version %@ cannot run on this binary: %@",
+            hash, detail]);
 }

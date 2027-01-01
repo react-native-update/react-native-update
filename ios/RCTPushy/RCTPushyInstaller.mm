@@ -406,6 +406,13 @@ static BOOL PushyEnsureDirectoryExists(NSString *path) {
     // the download registers; after that, failures settle every waiter
     // through its completion instead.
     @try {
+        // A version this binary refused is not fetched again; nothing else is
+        // held back.
+        NSString *hash = PushyOptionString(options, @"hash");
+        if (PushyIsRefusedVersion(hash)) {
+            callback(PushyIncompatibleBundleError(hash, @"refused before"));
+            return;
+        }
         [self fetchUnguarded:type options:options progress:progress callback:callback];
     } @catch (...) {
         callback(PushyErrorWithCode(pushy::error_codes::kFileOperationFailed,

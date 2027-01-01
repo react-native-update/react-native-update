@@ -44,6 +44,8 @@ public abstract class NativePushySpec extends ReactContextBaseJavaModule {
 
     public abstract void markJsCheckCompleted(String config, Promise promise);
 
+    public abstract void markRefusedReported(String hash, Promise promise);
+
     public abstract void reloadUpdate(ReadableMap options, Promise promise);
 
     public abstract void restartApp(Promise promise);

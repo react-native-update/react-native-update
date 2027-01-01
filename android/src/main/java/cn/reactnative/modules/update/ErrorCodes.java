@@ -35,7 +35,8 @@ final class ErrorCodes {
      * classification: post-download failures (unzip / hdiff / resource copy,
      * incl. copiesCrc verification) are PATCH_FAILED so telemetry can
      * separate patch health from network health; a local refusal
-     * (reinstalling the running version in place) is FILE_OPERATION_FAILED.
+     * (reinstalling the running version in place) is FILE_OPERATION_FAILED;
+     * a version already refused on this binary is INCOMPATIBLE_BUNDLE.
      */
     static String forDownloadFailure(Throwable error) {
         if (error instanceof PatchFailedException) {
@@ -43,6 +44,9 @@ final class ErrorCodes {
         }
         if (error instanceof FileOperationException) {
             return FILE_OPERATION_FAILED;
+        }
+        if (error instanceof IncompatibleBundleException) {
+            return INCOMPATIBLE_BUNDLE;
         }
         if (error instanceof SlowDownloadException) {
             return DOWNLOAD_SLOW;

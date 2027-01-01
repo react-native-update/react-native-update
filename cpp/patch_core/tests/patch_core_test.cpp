@@ -1018,6 +1018,7 @@ void TestStateCoreDropIncompatible() {
 
 void TestBytecodeCheck() {
   using pushy::bytecode::AddRefused;
+  using pushy::bytecode::IsRefused;
   using pushy::bytecode::MarkReported;
   using pushy::bytecode::Mismatch;
   using pushy::bytecode::VersionOfFile;
@@ -1051,11 +1052,18 @@ void TestBytecodeCheck() {
   ExpectEq(one, "{\"a\":\"hbc 96 != 99\"}", "first refusal");
   ExpectEq(AddRefused(one, "b", "d"), "{\"a\":\"hbc 96 != 99\",\"b\":\"d\"}",
            "second refusal");
-  ExpectEq(MarkReported(one), "{\"a\":\"\"}", "reported");
-  ExpectEq(AddRefused(MarkReported(one), "a", "hbc 96 != 99"), "{\"a\":\"\"}",
-           "a reported hash is not reported again");
+  ExpectEq(MarkReported(AddRefused(one, "b", "d"), "a"),
+           "{\"a\":\"\",\"b\":\"d\"}", "only that hash is reported");
+  ExpectEq(MarkReported(one, "b"), one, "nothing to report");
+  ExpectEq(AddRefused(MarkReported(one, "a"), "a", "hbc 96 != 99"),
+           "{\"a\":\"\"}", "a reported hash is not reported again");
+  Expect(IsRefused(one, "a"), "refused");
+  Expect(IsRefused(MarkReported(one, "a"), "a"), "refused once reported");
+  Expect(!IsRefused(one, "b"), "another hash");
+  Expect(!IsRefused(one, ""), "no hash");
   for (const char* malformed : {"", "{", "[]", "null", "\"a\""}) {
-    ExpectEq(MarkReported(malformed), "{}", "malformed reads as empty");
+    ExpectEq(MarkReported(malformed, "a"), "{}", "malformed reads as empty");
+    Expect(!IsRefused(malformed, "a"), "malformed refuses nothing");
     ExpectEq(AddRefused(malformed, "a", "d"), "{\"a\":\"d\"}",
              "malformed is replaced");
   }

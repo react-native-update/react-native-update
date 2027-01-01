@@ -51,13 +51,16 @@ std::string AddRefused(const std::string& refused, const std::string& hash,
   return flowjson::Stringify(entries);
 }
 
-std::string MarkReported(const std::string& refused) {
-  flowjson::Value reported = flowjson::Value::Object();
-  const flowjson::Value entries = ParseRefused(refused);
-  for (const auto& entry : entries.members()) {
-    reported.Set(entry.first, flowjson::Value::String(std::string()));
+bool IsRefused(const std::string& refused, const std::string& hash) {
+  return !hash.empty() && !ParseRefused(refused).Get(hash).IsUndefined();
+}
+
+std::string MarkReported(const std::string& refused, const std::string& hash) {
+  flowjson::Value entries = ParseRefused(refused);
+  if (!entries.Get(hash).IsUndefined()) {
+    entries.Set(hash, flowjson::Value::String(std::string()));
   }
-  return flowjson::Stringify(reported);
+  return flowjson::Stringify(entries);
 }
 
 }  // namespace bytecode

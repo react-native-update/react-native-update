@@ -115,6 +115,10 @@ public class UpdateContext {
     );
 
     private UpdateContext(Context context) {
+        this(context, lookupPackageInfo(context));
+    }
+
+    UpdateContext(Context context, @Nullable PackageInfo packageInfo) {
         this.context = context.getApplicationContext();
         this.executor = Threads.single("pushy-download", false);
 
@@ -137,7 +141,7 @@ public class UpdateContext {
         if (migration != StoreMigration.Result.CURRENT) {
             Log.i(TAG, "State store migration: " + migration);
         }
-        this.packageInfo = lookupPackageInfo(this.context);
+        this.packageInfo = packageInfo;
         this.reactInstanceManager = pendingReactInstanceManager;
 
         String packageVersion = getPackageVersion();
@@ -342,9 +346,12 @@ public class UpdateContext {
         if (BuildConfig.DEBUG) {
             return 0;
         }
-        String cachePrefix = getPackageVersion() + "|" + getPackageLastUpdateTime() + "|";
+        // Without our PackageInfo the key would not change with the binary, and
+        // an old binary's version would refuse every correct update.
+        String cachePrefix = packageInfo == null
+            ? null : getPackageVersion() + "|" + getPackageLastUpdateTime() + "|";
         String cached = StoreSchema.readString(sp, StoreSchema.KEY_BYTECODE_VERSION_CACHE);
-        if (cached != null && cached.startsWith(cachePrefix)) {
+        if (cachePrefix != null && cached != null && cached.startsWith(cachePrefix)) {
             try {
                 return Integer.parseInt(cached.substring(cachePrefix.length()));
             } catch (NumberFormatException e) {
@@ -357,7 +364,7 @@ public class UpdateContext {
         } catch (IOException e) {
             return 0;
         }
-        if (version != 0) {
+        if (version != 0 && cachePrefix != null) {
             sp.edit().putString(
                 StoreSchema.KEY_BYTECODE_VERSION_CACHE, cachePrefix + version).apply();
         }
@@ -390,24 +397,47 @@ public class UpdateContext {
     /**
      * Records that this binary cannot run the version, so it is neither
      * launched nor offered again, and queues its removal. Caller holds
-     * commitLock. Returns the state without it.
+     * commitLock. Returns the state without it. Throws only when the version
+     * could not be taken out of the state; remembering and removing it are
+     * best effort.
      */
     private StateCoreResult refuseVersion(String hash, String detail) {
         Log.e(TAG, "Version " + hash + " cannot run on this binary: " + detail);
         StateCoreResult nextState = runStateOp(STATE_OP_DROP_INCOMPATIBLE, hash);
         SharedPreferences.Editor editor = sp.edit();
         applyState(editor, nextState);
-        editor.putString(StoreSchema.KEY_REFUSED_VERSIONS, BytecodeCheck.addRefused(
-            StoreSchema.readString(sp, StoreSchema.KEY_REFUSED_VERSIONS), hash, detail));
+        editor.remove(StoreSchema.KEY_HASH_INFO + hash);
+        try {
+            editor.putString(StoreSchema.KEY_REFUSED_VERSIONS, BytecodeCheck.addRefused(
+                StoreSchema.readString(sp, StoreSchema.KEY_REFUSED_VERSIONS), hash, detail));
+        } catch (Throwable e) {
+            Log.e(TAG, "Cannot remember refused version " + hash, e);
+        }
         persistEditor(editor, "refuse version");
-        executor.execute(() -> removeRefusedVersion(hash));
+        try {
+            executor.execute(() -> removeRefusedVersion(hash));
+        } catch (Throwable e) {
+            Log.w(TAG, "Cannot remove refused version " + hash, e);
+        }
         return nextState;
+    }
+
+    /** Whether this binary already refused the version; false when unreadable. */
+    private boolean isRefused(String hash) {
+        try {
+            return BytecodeCheck.isRefused(
+                StoreSchema.readString(sp, StoreSchema.KEY_REFUSED_VERSIONS), hash);
+        } catch (Throwable e) {
+            Log.w(TAG, "Cannot read the refused versions", e);
+            return false;
+        }
     }
 
     /**
      * Launch resolution's first step: the persisted versions this binary
      * cannot run are out of the state before a first load is consumed or a
-     * rollback picks one. Caller holds commitLock.
+     * rollback picks one. Caller holds commitLock. Throws when one of them
+     * could not be taken out.
      */
     private StateCoreResult dropIncompatibleVersions(StateCoreResult state) {
         StateCoreResult kept = state;
@@ -445,19 +475,20 @@ public class UpdateContext {
 
     /**
      * The refused versions as getConstants reports them: {"<hash>": detail},
-     * the detail only the first time so that JS reports each once.
+     * the detail until markRefusedReported.
      */
-    String consumeRefusedVersions() {
+    String refusedVersions() {
+        String refused = StoreSchema.readString(sp, StoreSchema.KEY_REFUSED_VERSIONS);
+        return refused == null ? "" : refused;
+    }
+
+    /** JS is about to report the refusal: no later launch hands it out again. */
+    void markRefusedReported(String hash) {
         synchronized (commitLock) {
-            String refused = StoreSchema.readString(sp, StoreSchema.KEY_REFUSED_VERSIONS);
-            if (refused == null) {
-                return "";
-            }
-            String reported = BytecodeCheck.markReported(refused);
-            if (reported != null && !reported.equals(refused)) {
-                sp.edit().putString(StoreSchema.KEY_REFUSED_VERSIONS, reported).apply();
-            }
-            return refused;
+            SharedPreferences.Editor editor = sp.edit();
+            editor.putString(StoreSchema.KEY_REFUSED_VERSIONS, BytecodeCheck.markReported(
+                StoreSchema.readString(sp, StoreSchema.KEY_REFUSED_VERSIONS), hash));
+            persistEditorOrThrow(editor, "mark refused version reported");
         }
     }
 
@@ -470,6 +501,15 @@ public class UpdateContext {
             return false;
         }
         listener.onDownloadFailed(new IllegalArgumentException("Invalid path component: " + name));
+        return true;
+    }
+
+    /** A version this binary refused is not fetched again; nothing else is held back. */
+    private boolean rejectRefused(String hash, DownloadFileListener listener) {
+        if (!isRefused(hash)) {
+            return false;
+        }
+        listener.onDownloadFailed(new IncompatibleBundleException(hash, "refused before"));
         return true;
     }
 
@@ -510,7 +550,7 @@ public class UpdateContext {
         String url, String hash, DownloadFileListener listener, long deadlineNanos,
         @Nullable String slowSwitch
     ) {
-        if (rejectUnsafeComponent(hash, listener)) {
+        if (rejectUnsafeComponent(hash, listener) || rejectRefused(hash, listener)) {
             return null;
         }
         DownloadTaskParams params = downloadParams(
@@ -538,7 +578,7 @@ public class UpdateContext {
         String url, String hash, DownloadFileListener listener, long deadlineNanos,
         @Nullable String slowSwitch
     ) {
-        if (rejectUnsafeComponent(hash, listener)) {
+        if (rejectUnsafeComponent(hash, listener) || rejectRefused(hash, listener)) {
             return null;
         }
         DownloadTaskParams params = downloadParams(
@@ -559,7 +599,8 @@ public class UpdateContext {
         long deadlineNanos,
         @Nullable String slowSwitch
     ) {
-        if (rejectUnsafeComponent(hash, listener) || rejectUnsafeComponent(originHash, listener)) {
+        if (rejectUnsafeComponent(hash, listener) || rejectUnsafeComponent(originHash, listener)
+            || rejectRefused(hash, listener)) {
             return null;
         }
         DownloadTaskParams params = downloadParams(
@@ -628,6 +669,10 @@ public class UpdateContext {
         if (!UpdateFileUtils.isSafePathComponent(hash)) {
             throw new IllegalArgumentException("Invalid hash: " + hash);
         }
+        // Before the install record: the refusal deleted the directory.
+        if (isRefused(hash)) {
+            throw new IncompatibleBundleException(hash, "refused before");
+        }
         StateCoreResult currentState = getStateSnapshot();
         // Versions activated before completion records existed are
         // grandfathered through current/last state, but only while their
@@ -643,8 +688,13 @@ public class UpdateContext {
         }
         String detail = incompatibility(hash);
         if (detail != null) {
-            synchronized (commitLock) {
-                refuseVersion(hash, detail);
+            try {
+                synchronized (commitLock) {
+                    refuseVersion(hash, detail);
+                }
+            } catch (Throwable e) {
+                // Refused all the same: the next launch or switch checks again.
+                Log.e(TAG, "Cannot record refused version " + hash, e);
             }
             throw new IncompatibleBundleException(hash, detail);
         }
@@ -852,7 +902,17 @@ public class UpdateContext {
             // (resolve, then possibly roll back missing bundles); see
             // commitLock.
             synchronized (commitLock) {
-                StateCoreResult currentState = dropIncompatibleVersions(getStateSnapshot());
+                StateCoreResult currentState = getStateSnapshot();
+                try {
+                    currentState = dropIncompatibleVersions(currentState);
+                } catch (Throwable e) {
+                    // The state still names a version this binary cannot run:
+                    // the packaged bundle is the one that surely can. Nothing
+                    // is consumed or rolled back; the next launch tries again.
+                    Log.e(TAG, "Cannot drop an incompatible version, "
+                        + "launching the packaged bundle", e);
+                    return defaultAssetsUrl;
+                }
                 boolean deferFirstLoad = currentState.firstTime && !isProcessForeground();
                 StateCoreResult launchState = runStateCore(
                     STATE_OP_RESOLVE_LAUNCH,

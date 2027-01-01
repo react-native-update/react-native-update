@@ -361,6 +361,13 @@ export class Downloader {
               // `[CODE] ` message prefix. Either way it survives into the
               // i18n-wrapped error together with the original as cause.
               const { code, message } = readErrorCode(e);
+              if (code === 'INCOMPATIBLE_BUNDLE') {
+                // Refused natively after this launch's constants were read:
+                // no update, like the ones refused before.
+                log(`hash ${hash} cannot run on this binary, ignored`);
+                refusedVersions.add(hash);
+                return;
+              }
               if (code === 'DOWNLOAD_SLOW' && mayGiveUp) {
                 // Not a failure: nothing is reported for it, and the mirror
                 // stays the last resort should the others fail outright.

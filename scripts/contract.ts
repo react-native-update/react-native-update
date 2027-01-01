@@ -271,6 +271,7 @@ export const jniFunctions: Record<string, string> = {
   'BytecodeCheck.versionOf': 'BytecodeVersionOf',
   'BytecodeCheck.mismatch': 'BytecodeMismatch',
   'BytecodeCheck.addRefused': 'BytecodeAddRefused',
+  'BytecodeCheck.isRefused': 'BytecodeIsRefused',
   'BytecodeCheck.markReported': 'BytecodeMarkReported',
   'DownloadTask.applyArchiveDelta': 'ApplyArchiveDelta',
   'DownloadTask.cleanupOldEntries': 'CleanupOldEntries',
@@ -307,6 +308,7 @@ export const napiFunctions: Record<string, string> = {
   bytecodeVersionOfRawFd: 'BytecodeVersionOfRawFd',
   bytecodeMismatch: 'BytecodeMismatch',
   addRefusedVersion: 'AddRefusedVersion',
+  isRefusedVersion: 'IsRefusedVersion',
   markRefusedReported: 'MarkRefusedReported',
   isInstallComplete: 'InstallRecordIsComplete',
   recordedBundleSha256: 'InstallRecordBundleSha256',
@@ -583,8 +585,9 @@ export const storedItems: StoredItem[] = [
     key: 'refusedVersions',
     doc:
       'The downloaded versions this binary cannot run (cpp/patch_core/\n' +
-      'bytecode_check.h): treated as no update, reported once by JS.',
-    clearedOn: ['reset', 'binaryUpgrade'],
+      'bytecode_check.h): treated as no update, reported once by JS. A property\n' +
+      'of binary and bundle, so a reset keeps them.',
+    clearedOn: ['binaryUpgrade'],
   },
 ];
 

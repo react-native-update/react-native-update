@@ -49,7 +49,9 @@ const std::vector<NativeClass>& NativeClasses() {
         reinterpret_cast<void*>(&pushy::jni_natives::BytecodeMismatch)},
        {"3b13f0e3ab8d7d56273b", "723bfed0b88a274923311bb6e5a7826444205fcdf4daae943d432d07e18c93a9887e5a3655c7c2a4949e3355371df78299937648503c43bcfea58d7f476c0c1cf4d0fba27a59210be5a4",
         reinterpret_cast<void*>(&pushy::jni_natives::BytecodeAddRefused)},
-       {"3716e6da9c8e784a302b19fd", "723bfed0b88a274923311bb6e5a7826444205fa8d2d1b98373002008e8c4ef8e8e655d3f09b0",
+       {"3304c6d4a89e7b4026", "723bfed0b88a274923311bb6e5a7826444205fcdf4daae943d432d07e18c93a9887e5a3655a2f2",
+        reinterpret_cast<void*>(&pushy::jni_natives::BytecodeIsRefused)},
+       {"3716e6da9c8e784a302b19fd", "723bfed0b88a274923311bb6e5a7826444205fcdf4daae943d432d07e18c93a9887e5a3655a2e4af83897d163a12fecae5b4705357351fae",
         reinterpret_cast<void*>(&pushy::jni_natives::BytecodeMarkReported)},
    }},
   {"3919bbc3ab8a6b512c3e08f0c0b6df60452311edfbc8f780624b2d1de38c84b28d79583e0feffca49194",  // DownloadTask

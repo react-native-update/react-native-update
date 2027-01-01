@@ -191,14 +191,8 @@ RCT_EXPORT_MODULE(RCTPushy);
         if (isFirstTime) {
             ret[@"isFirstTime"] = @YES;
         }
-        // {"<hash>": detail}, the detail only the first time so that JS
-        // reports each refused version once.
-        NSString *refused = PushyReadString(defaults, keyRefusedVersions);
-        ret[@"refusedVersions"] = refused ?: @"";
-        if (refused != nil) {
-            PushyWriteString(defaults, keyRefusedVersions, PushyFromStdString(
-                pushy::bytecode::MarkReported(PushyToStdString(refused))));
-        }
+        // {"<hash>": detail}, the detail until markRefusedReported.
+        ret[@"refusedVersions"] = PushyReadString(defaults, keyRefusedVersions) ?: @"";
         ret[@"uuid"] = PushyReadString(defaults, keyUuid);
         ret[@"isUsingBundleUrl"] = @(pushyIsUsingBundleUrl.load());
         // 原生 patch 内核可消费的 diff 轨道版本(2 = hdiffv2 轨道),
@@ -286,6 +280,25 @@ RCT_EXPORT_METHOD(markJsCheckCompleted:(NSString *)config
         return;
     }
     [RCTPushyOrchestrator recordJsRound:config];
+    resolve(@true);
+}
+
+RCT_EXPORT_METHOD(markRefusedReported:(NSString *)hash
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+    BOOL marked = PushyGuard(@"refused version report", ^{ PushyWithStateLock(^{
+        NSUserDefaults *defaults = PushyDefaults();
+        PushyWriteString(defaults, keyRefusedVersions, PushyFromStdString(
+            pushy::bytecode::MarkReported(
+                PushyToStdString(PushyReadString(defaults, keyRefusedVersions)),
+                PushyToStdString(hash))));
+    }); });
+    if (!marked) {
+        PushyRejectError(reject, PushyErrorWithCode(
+            pushy::error_codes::kFileOperationFailed, @"cannot record the report"));
+        return;
+    }
     resolve(@true);
 }
 

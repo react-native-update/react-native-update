@@ -130,10 +130,14 @@ PUSHY_HIDDEN NSString *PushyBundleHashSync(BOOL computeIfMissing);
 PUSHY_HIDDEN std::string PushyIncompatibility(const std::string &hash);
 // Under the state lock: records that this binary cannot run the version, so
 // it is neither launched nor offered again, and queues its removal. Returns
-// the state without it.
+// the state without it. Throws only when the version could not be taken out
+// of the state; remembering and removing it are best effort.
 PUSHY_HIDDEN pushy::state::State PushyRefuseVersionLocked(NSUserDefaults *defaults,
                                                           const std::string &hash,
                                                           const std::string &detail);
+// Whether this binary already refused the version; NO when unreadable.
+PUSHY_HIDDEN BOOL PushyIsRefusedVersion(NSString *hash);
+PUSHY_HIDDEN NSError *PushyIncompatibleBundleError(NSString *hash, NSString *detail);
 
 #pragma mark - RCTPushyInstallRecord.mm
 

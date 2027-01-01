@@ -64,7 +64,7 @@ public class UpdateModule extends NativePushySpec {
         constants.put("isFirstTime", markers.isFirstTime);
         constants.put("rolledBackVersion", markers.rolledBackVersion);
 
-        constants.put("refusedVersions", updateContext.consumeRefusedVersions());
+        constants.put("refusedVersions", updateContext.refusedVersions());
 
         constants.put("uuid", updateContext.getKv(StoreSchema.KEY_UUID));
         int supportedDiffVersion = 0;
@@ -345,6 +345,18 @@ public class UpdateModule extends NativePushySpec {
     @Override
     public void getDownloadStats(final String hash, final Promise promise) {
         promise.resolve(DownloadStats.take(hash));
+    }
+
+    @ReactMethod
+    @Override
+    public void markRefusedReported(final String hash, final Promise promise) {
+        if (requireNonEmpty(hash, "hash", promise) == null) {
+            return;
+        }
+        StateSerialRunner.run(STATE_SERIAL, promise, ErrorCodes.FILE_OPERATION_FAILED, "markRefusedReported", () -> {
+            updateContext.markRefusedReported(hash);
+            promise.resolve(true);
+        });
     }
 
     /**

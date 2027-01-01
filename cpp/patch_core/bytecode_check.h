@@ -14,9 +14,8 @@
 // and never refuses anything.
 //
 // The refused versions are kept per binary as one JSON object,
-// {"<hash>": "<detail>"}: the detail ("hbc 96 != 99") until it was handed to
-// JS for reporting, "" afterwards. Text that is not such an object reads as
-// empty.
+// {"<hash>": "<detail>"}: the detail ("hbc 96 != 99") until JS took over its
+// reporting, "" afterwards. Text that is not such an object reads as empty.
 
 // Keep the core internal to whichever binary links it (see podspec Core).
 #pragma GCC visibility push(hidden)
@@ -36,8 +35,11 @@ std::string Mismatch(const std::string& bundle_path, uint32_t embedded_version);
 std::string AddRefused(const std::string& refused, const std::string& hash,
                        const std::string& detail);
 
-// `refused` once its details were handed to JS.
-std::string MarkReported(const std::string& refused);
+// Whether hash is in `refused`.
+bool IsRefused(const std::string& refused, const std::string& hash);
+
+// `refused` once JS reports hash: its detail is gone, the refusal stays.
+std::string MarkReported(const std::string& refused, const std::string& hash);
 
 }  // namespace bytecode
 }  // namespace pushy

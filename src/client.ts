@@ -9,6 +9,7 @@ import {
   cInfo,
   isRolledBack,
   packageVersion,
+  PushyModule,
   rolledBackVersion,
   unreportedRefusals,
 } from './core';
@@ -150,12 +151,20 @@ export class Pushy {
         },
       });
     }
-    for (const [newVersion, message] of unreportedRefusals) {
-      this.report({
-        type: 'incompatibleBundle',
-        message,
-        data: { newVersion },
-      });
+    for (const [newVersion, message] of unreportedRefusals.splice(0)) {
+      // Settled natively first, so that it is never reported twice. A refusal
+      // no client takes over (older JS, no client) waits for a later launch.
+      Promise.resolve()
+        .then(() => PushyModule.markRefusedReported(newVersion))
+        .then(
+          () =>
+            this.report({
+              type: 'incompatibleBundle',
+              message,
+              data: { newVersion },
+            }),
+          (e) => log('markRefusedReported failed:', e?.message || e)
+        );
     }
     activeClient = this;
   }

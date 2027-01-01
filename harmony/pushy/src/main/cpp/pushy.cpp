@@ -1503,12 +1503,20 @@ static napi_value AddRefusedVersion(napi_env env, napi_callback_info info) {
   return NewString(env, pushy::bytecode::AddRefused(args[0], args[1], args[2]));
 }
 
-static napi_value MarkRefusedReported(napi_env env, napi_callback_info info) {
-  std::string args[1];
-  if (!GetStringArgs(env, info, "markRefusedReported", 1, 0, args)) {
+static napi_value IsRefusedVersion(napi_env env, napi_callback_info info) {
+  std::string args[2];
+  if (!GetStringArgs(env, info, "isRefusedVersion", 2, 0, args)) {
     return nullptr;
   }
-  return NewString(env, pushy::bytecode::MarkReported(args[0]));
+  return NewBoolean(env, pushy::bytecode::IsRefused(args[0], args[1]));
+}
+
+static napi_value MarkRefusedReported(napi_env env, napi_callback_info info) {
+  std::string args[2];
+  if (!GetStringArgs(env, info, "markRefusedReported", 2, 0, args)) {
+    return nullptr;
+  }
+  return NewString(env, pushy::bytecode::MarkReported(args[0], args[1]));
 }
 
 // ---- resumable download (patch_core/resume_plan.h) ----
@@ -1615,6 +1623,7 @@ napi_value Init(napi_env env, napi_value exports) {
       !ExportFunction(env, exports, "bytecodeVersionOfRawFd", Guarded<BytecodeVersionOfRawFd>) ||
       !ExportFunction(env, exports, "bytecodeMismatch", Guarded<BytecodeMismatch>) ||
       !ExportFunction(env, exports, "addRefusedVersion", Guarded<AddRefusedVersion>) ||
+      !ExportFunction(env, exports, "isRefusedVersion", Guarded<IsRefusedVersion>) ||
       !ExportFunction(env, exports, "markRefusedReported", Guarded<MarkRefusedReported>) ||
       !ExportFunction(env, exports, "isInstallComplete", Guarded<InstallRecordIsComplete>) ||
       !ExportFunction(env, exports, "recordedBundleSha256", Guarded<InstallRecordBundleSha256>) ||
