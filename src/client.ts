@@ -152,8 +152,10 @@ export class Pushy {
       });
     }
     for (const [newVersion, message] of unreportedRefusals.splice(0)) {
-      // Settled natively first, so that it is never reported twice. A refusal
-      // no client takes over (older JS, no client) waits for a later launch.
+      // At most once: settled natively before it is sent, so never reported
+      // twice, but lost when the send then fails. A refusal no client takes
+      // over (older JS, no client) waits for a later launch, and is lost when
+      // the binary is upgraded before that.
       Promise.resolve()
         .then(() => PushyModule.markRefusedReported(newVersion))
         .then(
