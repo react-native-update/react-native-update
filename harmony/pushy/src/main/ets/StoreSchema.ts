@@ -41,7 +41,8 @@ export const KEY_ROUND_BREADCRUMB = 'nativeCheckIncomplete';
 // Identifies the install for gray-release bucketing: must never change.
 export const KEY_UUID = 'uuid';
 // The persisted native check config (JS syncNativeConfig or the host) the
-// cold-start round and the crash hold run from.
+// cold-start round and the crash hold run from. A binary upgrade drops the
+// old binary's own packageVersion from it (ConfigAfterBinaryUpgrade).
 export const KEY_NATIVE_CONFIG = 'nativeConfig';
 // "<binary identity>|<sha256>" of the embedded bundle: keyed by the binary,
 // so it invalidates itself on upgrade.

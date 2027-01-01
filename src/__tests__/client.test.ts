@@ -1896,7 +1896,9 @@ describe('syncNativeConfig', () => {
     expect(config.queryUrls.length).toBeGreaterThan(0);
     expect(config.rnu).toBe('10.0.0');
     expect(config.rn).toBe('0.73.0');
-    expect(config.packageVersion).toBe('1.0.0');
+    // The config outlives this binary: claiming its version would make the
+    // next binary's native round ask for this one's updates.
+    expect(config).not.toHaveProperty('packageVersion');
   });
 
   test('disabling automatic checks keeps activation with JS too', async () => {

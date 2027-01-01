@@ -269,6 +269,7 @@ export const jniFunctions: Record<string, string> = {
   'FlowBridge.configsEquivalent': 'FlowConfigsEquivalent',
   'FlowBridge.runnableConfig': 'FlowRunnableConfig',
   'FlowBridge.normalizeConfiguration': 'FlowNormalizeConfiguration',
+  'FlowBridge.configAfterBinaryUpgrade': 'FlowConfigAfterBinaryUpgrade',
   'InstallRecord.isComplete': 'InstallRecordIsComplete',
   'InstallRecord.checkActivation': 'InstallRecordCheckActivation',
   'InstallRecord.sealStaging': 'InstallRecordSeal',
@@ -308,6 +309,7 @@ export const napiFunctions: Record<string, string> = {
   configsEquivalent: 'FlowConfigsEquivalent',
   runnableConfig: 'FlowRunnableConfig',
   normalizeConfiguration: 'FlowNormalizeConfiguration',
+  configAfterBinaryUpgrade: 'FlowConfigAfterBinaryUpgrade',
   resumePlanRequest: 'ResumePlanRequest',
   resumeClassifyResponse: 'ResumeClassifyResponse',
   resumeSidecar: 'ResumeSidecar',
@@ -540,7 +542,8 @@ export const storedItems: StoredItem[] = [
     key: 'nativeConfig',
     doc:
       'The persisted native check config (JS syncNativeConfig or the host) the\n' +
-      'cold-start round and the crash hold run from.',
+      'cold-start round and the crash hold run from. A binary upgrade drops the\n' +
+      "old binary's own packageVersion from it (ConfigAfterBinaryUpgrade).",
     clearedOn: [],
   },
   {

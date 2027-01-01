@@ -13,7 +13,9 @@ interface ClearedKeys {
   prefixes: string[];
 }
 
-function lifecycleHarness() {
+function lifecycleHarness(
+  configAfterBinaryUpgrade: (...args: unknown[]) => string = () => ''
+) {
   const values = new Map<string, string>([
     ['schemaVersion', '1'],
     ['uuid', 'installation-id'],
@@ -35,15 +37,35 @@ function lifecycleHarness() {
     'UpdateContext.ts',
     `const store = Object.create(UpdateContext.prototype);
      store.preferences = preferences;
+     store.cachePreferences = preferences;
+     store.cleanUp = () => {};
+     store.flushStore = async () => {};
      ({ store, RESET_CLEARED, UPGRADE_CLEARED });`,
     {
       ...harmonyStoreSchema(),
       preferences,
-      logger: { error() {} },
+      logger: { error() {}, info() {}, warn() {} },
       getErrorMessage: (error: unknown) => String(error),
+      NativePatchCore: {
+        configAfterBinaryUpgrade,
+        syncStateWithBinaryVersion: (
+          packageVersion: string,
+          buildTime: string,
+          state: Record<string, unknown>
+        ) => ({
+          ...state,
+          packageVersion,
+          buildTime,
+          currentVersion: '',
+          changed: true,
+        }),
+      },
     }
   ) as {
-    store: { removeKeys: (cleared: ClearedKeys, event: string) => void };
+    store: {
+      removeKeys: (cleared: ClearedKeys, event: string) => void;
+      syncStateWithBinaryVersion: (version: string, buildTime: string) => void;
+    };
     RESET_CLEARED: ClearedKeys;
     UPGRADE_CLEARED: ClearedKeys;
   };
@@ -69,6 +91,35 @@ describe('harmony stored-item lifecycle', () => {
         event
       );
       expect([...h.values.keys()].sort()).toEqual([...survivors].sort());
+    });
+  }
+
+  // The config survives an upgrade without its claim to be the old binary;
+  // a core that cannot run leaves it alone and never fails the launch.
+  for (const [what, strip, expected] of [
+    ['drops the replaced version', () => '{"appKey":"k"}', '{"appKey":"k"}'],
+    [
+      'survives a failing core',
+      () => {
+        throw new Error('bad_alloc');
+      },
+      '{"appKey":"k","packageVersion":"1.0"}',
+    ],
+  ] as const) {
+    test(`a binary upgrade ${what}`, () => {
+      const calls: unknown[][] = [];
+      const h = lifecycleHarness((...args) => {
+        calls.push(args);
+        return strip();
+      });
+      const synced = '{"appKey":"k","packageVersion":"1.0"}';
+      h.values.set('nativeConfig', synced);
+      h.values.set('packageVersion', '1.0');
+      h.store.syncStateWithBinaryVersion('2.0', '2');
+      expect(calls).toEqual([[synced, '1.0']]);
+      expect(h.values.get('nativeConfig')).toBe(expected);
+      expect(h.values.get('packageVersion')).toBe('2.0');
+      expect(h.values.get('uuid')).toBe('installation-id');
     });
   }
 

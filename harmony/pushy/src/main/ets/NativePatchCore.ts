@@ -197,6 +197,11 @@ interface NativePatchCoreBindings {
    * 不合法时抛出 Error("Invalid native configuration: ...")。
    */
   normalizeConfiguration(optionsJson: string | undefined): string;
+  /**
+   * 二进制升级后保留的配置:packageVersion 只是旧二进制自己的版本号时去掉它,
+   * 其余(包括刻意的覆盖值与无法解析的文本)原样返回。
+   */
+  configAfterBinaryUpgrade(configJson: string, previousPackageVersion: string): string;
 
   // 断点续传决策(cpp/patch_core/resume_plan.h,与 Android/iOS 共用),
   // 返回 JSON 文本;IO 留在 DownloadTask.ts。sidecar 为 "" 表示没有。

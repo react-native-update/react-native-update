@@ -623,6 +623,39 @@ int RunTrimAndDeepEquals() {
   return failures;
 }
 
+// A config persisted under one binary, read by the next one before JS ran:
+// what the upgrade leaves of it, and which package the round then asks as.
+int RunBinaryUpgrade(const Value& cases) {
+  int failures = 0;
+  if (!cases.IsArray() || cases.Size() == 0) {
+    std::fprintf(stderr, "native config vectors: missing upgrade cases\n");
+    return 1;
+  }
+  for (const Value& c : cases.elements()) {
+    const std::string& config = c.Get("config").AsString();
+    const std::string actual = flowcore::ConfigAfterBinaryUpgrade(
+        config, c.Get("previous").AsString());
+    const std::string expected =
+        c.Get("expected").IsString() ? c.Get("expected").AsString() : config;
+    Value env = Value::Object();
+    env.Set("packageVersion", Value::String("5.3.22"));
+    const Value round = flowcore::PrepareRound(actual, env, 0);
+    bool ok = false;
+    const Value body = Parse(round.Get("body").AsString(), &ok);
+    const std::string asksAs = Stringify(body.Get("packageVersion"));
+    const std::string expectedAsksAs = Stringify(c.Get("asksAs"));
+    if (actual != expected || asksAs != expectedAsksAs) {
+      std::fprintf(stderr,
+                   "binaryUpgrade \"%s\" MISMATCH\n  expected: %s as %s\n"
+                   "  actual:   %s as %s\n",
+                   c.Get("name").AsString().c_str(), expected.c_str(),
+                   expectedAsksAs.c_str(), actual.c_str(), asksAs.c_str());
+      failures++;
+    }
+  }
+  return failures;
+}
+
 // The native round (native_round.h): request preparation, the endpoint
 // query walk (replayed against a scripted network) and the response
 // handling, from tests/native-round-vectors.json. Cases whose `before`
@@ -872,6 +905,7 @@ int main(int argc, char* argv[]) {
                  RunInputCaps() + RunHandleCheckResponse() +
                  RunConfigEquivalence(equivalenceDoc) +
                  RunNativeConfig(nativeConfigDoc) +
+                 RunBinaryUpgrade(nativeConfigDoc.Get("binaryUpgrade")) +
                  RunNativeRound(nativeRoundDoc) +
                  RunRoundEngine(roundEngineDoc) + RunTrimAndDeepEquals();
   for (size_t i = 0; i < cases.Size(); i++) {
@@ -904,12 +938,13 @@ int main(int argc, char* argv[]) {
     return 1;
   }
   std::printf(
-      "all %zu flow vectors, %zu config equivalence vectors, %zu+%zu native "
-      "config vectors, %zu+%zu+%zu native round vectors, %zu+%zu+%zu round "
+      "all %zu flow vectors, %zu config equivalence vectors, %zu+%zu+%zu "
+      "native config vectors, %zu+%zu+%zu native round vectors, %zu+%zu+%zu round "
       "engine vectors + parser robustness passed\n",
       cases.Size(), equivalenceDoc.Get("cases").Size(),
       nativeConfigDoc.Get("runnable").Size(),
       nativeConfigDoc.Get("normalize").Size(),
+      nativeConfigDoc.Get("binaryUpgrade").Size(),
       nativeRoundDoc.Get("prepare").Size(), nativeRoundDoc.Get("query").Size(),
       nativeRoundDoc.Get("respond").Size(),
       roundEngineDoc.Get("rounds").Size(), roundEngineDoc.Get("host").Size(),

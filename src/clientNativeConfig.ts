@@ -5,7 +5,6 @@ import { log } from './utils';
 /** What the native config sync needs from the client. */
 export interface NativeConfigHost {
   readonly options: ClientOptions;
-  getEffectivePackageVersion(): string;
 }
 
 /**
@@ -34,6 +33,7 @@ export class NativeConfigSync {
       updateStrategy,
       checkStrategy,
       disableNativeCheck,
+      overridePackageVersion,
     } = this.host.options;
     if (disableNativeCheck) {
       // Explicit opt-out: keep the identity fields so the persisted config
@@ -55,7 +55,11 @@ export class NativeConfigSync {
     const autoCheckEnabled = checkStrategy != null;
     return {
       appKey,
-      packageVersion: this.host.getEffectivePackageVersion(),
+      // Only a deliberate override: the stored config outlives this binary,
+      // and natively the running binary's own version is the default.
+      ...(overridePackageVersion
+        ? { packageVersion: overridePackageVersion }
+        : {}),
       endpoints: server.main,
       queryUrls: server.queryUrls ?? [],
       // The native check may activate a downloaded version (next launch)

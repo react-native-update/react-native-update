@@ -1,5 +1,5 @@
 {
-  "description": "Native config gate and normalizer (cpp/update_flow_core/native_config.h), shared by the Android, iOS and Harmony orchestrators and replayed by scripts/test-update-flow-core.sh. `runnable`: the persisted config text -> RunnableConfigJson ({appKey} when a round may run, else {status, reason}); disabled follows JS truthiness and appKey is trimmed like String.prototype.trim. `normalize`: the options JSON a host passes to configure() -> the persisted config (`expected`, compared as text) or the error message (`error`). Hand-maintained.",
+  "description": "Native config gate and normalizer (cpp/update_flow_core/native_config.h), shared by the Android, iOS and Harmony orchestrators and replayed by scripts/test-update-flow-core.sh. `runnable`: the persisted config text -> RunnableConfigJson ({appKey} when a round may run, else {status, reason}); disabled follows JS truthiness and appKey is trimmed like String.prototype.trim. `normalize`: the options JSON a host passes to configure() -> the persisted config (`expected`, compared as text) or the error message (`error`). `binaryUpgrade`: the config text persisted under the binary `previous` -> ConfigAfterBinaryUpgrade (`expected`, compared as text; absent = returned unchanged), and the packageVersion the round of the new binary (5.3.22) then asks with (`asksAs`; absent = no runnable round). Hand-maintained.",
   "runnable": [
     {
       "name": "absent config is not configured",
@@ -446,6 +446,79 @@
       "name": "null package version",
       "options": "{\"appKey\":\"a\",\"packageVersion\":null}",
       "error": "Invalid native configuration: packageVersion must be a string and must not be blank"
+    }
+  ],
+  "binaryUpgrade": [
+    {
+      "name": "synced by released JS under the old binary",
+      "config": "{\"appKey\":\"k\",\"packageVersion\":\"5.3.19\",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[\"https://l.example/list.json\"],\"afterDownload\":\"setNeedUpdate\",\"rnu\":\"10.61.0\",\"rn\":\"0.80.0\"}",
+      "previous": "5.3.19",
+      "expected": "{\"appKey\":\"k\",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[\"https://l.example/list.json\"],\"afterDownload\":\"setNeedUpdate\",\"rnu\":\"10.61.0\",\"rn\":\"0.80.0\"}",
+      "asksAs": "5.3.22"
+    },
+    {
+      "name": "a deliberate override is kept",
+      "config": "{\"appKey\":\"k\",\"packageVersion\":\"9.9.9\",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[\"https://l.example/list.json\"],\"afterDownload\":\"setNeedUpdate\",\"rnu\":\"10.61.0\",\"rn\":\"0.80.0\"}",
+      "previous": "5.3.19",
+      "asksAs": "9.9.9"
+    },
+    {
+      "name": "a config without packageVersion is kept",
+      "config": "{\"appKey\":\"k\",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[\"https://l.example/list.json\"],\"afterDownload\":\"setNeedUpdate\",\"rnu\":\"10.61.0\",\"rn\":\"0.80.0\"}",
+      "previous": "5.3.19",
+      "asksAs": "5.3.22"
+    },
+    {
+      "name": "a near match is an override",
+      "config": "{\"appKey\":\"k\",\"packageVersion\":\"5.3.19 \",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[\"https://l.example/list.json\"],\"afterDownload\":\"setNeedUpdate\",\"rnu\":\"10.61.0\",\"rn\":\"0.80.0\"}",
+      "previous": "5.3.19",
+      "asksAs": "5.3.19 "
+    },
+    {
+      "name": "unknown previous version",
+      "config": "{\"appKey\":\"k\",\"packageVersion\":\"5.3.19\",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[\"https://l.example/list.json\"],\"afterDownload\":\"setNeedUpdate\",\"rnu\":\"10.61.0\",\"rn\":\"0.80.0\"}",
+      "previous": "",
+      "asksAs": "5.3.19"
+    },
+    {
+      "name": "blank packageVersion, unknown previous version",
+      "config": "{\"appKey\":\"k\",\"packageVersion\":\"\",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[\"https://l.example/list.json\"],\"afterDownload\":\"setNeedUpdate\",\"rnu\":\"10.61.0\",\"rn\":\"0.80.0\"}",
+      "previous": "",
+      "asksAs": "5.3.22"
+    },
+    {
+      "name": "numeric packageVersion",
+      "config": "{\"appKey\":\"k\",\"packageVersion\":5,\"endpoints\":[\"https://a.example\"],\"queryUrls\":[\"https://l.example/list.json\"],\"afterDownload\":\"setNeedUpdate\",\"rnu\":\"10.61.0\",\"rn\":\"0.80.0\"}",
+      "previous": "5",
+      "asksAs": "5.3.22"
+    },
+    {
+      "name": "only the top-level claim",
+      "config": "{\"appKey\":\"k\",\"endpoints\":[\"https://a.example\"],\"packageVersion\":\"5.3.19\",\"x\":{\"packageVersion\":\"5.3.19\"}}",
+      "previous": "5.3.19",
+      "expected": "{\"appKey\":\"k\",\"endpoints\":[\"https://a.example\"],\"x\":{\"packageVersion\":\"5.3.19\"}}",
+      "asksAs": "5.3.22"
+    },
+    {
+      "name": "a disabled config keeps being disabled",
+      "config": "{\"disabled\":true,\"appKey\":\"k\",\"packageVersion\":\"5.3.19\"}",
+      "previous": "5.3.19",
+      "expected": "{\"disabled\":true,\"appKey\":\"k\"}"
+    },
+    {
+      "name": "malformed config is left alone",
+      "config": "{\"packageVersion\":\"5.3.19\",",
+      "previous": "5.3.19"
+    },
+    {
+      "name": "not an object",
+      "config": "[\"5.3.19\"]",
+      "previous": "5.3.19"
+    },
+    {
+      "name": "no config",
+      "config": "",
+      "previous": "5.3.19"
     }
   ]
 }

@@ -909,6 +909,10 @@ static void StoredItemsVectors(void) {
 // What an installed SDK up to 10.61 left in standardUserDefaults: version B
 // running, its info, the launch markers, the install's own items, and keys
 // of the host app.
+static NSString *ConfigClaiming(NSString *packageVersion) {
+    return [NSString stringWithFormat:@"{\"appKey\":\"k\",\"packageVersion\":\"%@\"}", packageVersion];
+}
+
 static NSMutableDictionary *LegacyLayout(NSString *packageVersion, NSString *buildTime) {
     return [@{
         @"REACTNATIVECN_PUSHY_PACKAGEVERSION": packageVersion,
@@ -918,7 +922,8 @@ static NSMutableDictionary *LegacyLayout(NSString *packageVersion, NSString *bui
         @"REACTNATIVECN_PUSHY_HASH_B": @"{\"name\":\"B\"}",
         @"REACTNATIVECN_PUSHY_FIRSTLOADMARKED_KEY": @YES,
         @"REACTNATIVECN_PUSHY_UUID": @"legacy-uuid",
-        @"REACTNATIVECN_PUSHY_NATIVE_CONFIG_KEY": @"{\"appKey\":\"k\"}",
+        // Released JS always wrote its own binary's version into it.
+        @"REACTNATIVECN_PUSHY_NATIVE_CONFIG_KEY": ConfigClaiming(packageVersion),
         @"REACTNATIVECN_PUSHY_NATIVE_CHECK_INCOMPLETE_KEY": @YES,
         @"REACTNATIVECN_PUSHY_NATIVE_CHECK_RESP_KEY": @"{}",
         @"packageVersion": @"host-owned",
@@ -926,9 +931,10 @@ static NSMutableDictionary *LegacyLayout(NSString *packageVersion, NSString *bui
     } mutableCopy];
 }
 
-static void ExpectInstallItemsCarried(TestDefaults *legacy) {
+static void ExpectInstallItemsCarried(TestDefaults *legacy, NSString *packageVersion) {
     Expect([Value(keyUuid) isEqual:@"legacy-uuid"], "migration must keep the install's uuid");
-    Expect([Value(keyNativeConfig) isEqual:@"{\"appKey\":\"k\"}"], "migration keeps the native config");
+    Expect([Value(keyNativeConfig) isEqual:ConfigClaiming(packageVersion)],
+           "migration keeps the native config");
     Expect([Value(keyRoundBreadcrumb) isEqual:@"1"], "migration keeps the round breadcrumb");
     Expect([Value(keySchemaVersion) isEqual:@"1"], "migration writes the schema");
     Expect([Contents(legacy) isEqual:(@{@"packageVersion": @"host-owned", @"hostSetting": @"host-owned"})],
@@ -943,7 +949,7 @@ static void LegacyMigrationUpgrade(void) {
     testDefaults = [TestDefaults new];
     TestDefaults *legacy = DefaultsWith(LegacyLayout(@"0.9", @"100"));
     Expect([Migrate(testDefaults, legacy) isEqualToString:@"migrated"], "the legacy layout is migrated");
-    ExpectInstallItemsCarried(legacy);
+    ExpectInstallItemsCarried(legacy, @"0.9");
     NSString *rolledBack = nil;
     NSString *purged = nil;
     NSURL *url = [RCTPushy resolveLaunchBundleURL:&rolledBack purgedVersion:&purged];
@@ -952,6 +958,8 @@ static void LegacyMigrationUpgrade(void) {
            "the state takes the new binary identity");
     Expect([Value(keyBinaryUpgradedMarker) isEqual:@"1"], "the upgrade is reported to getConstants");
     Expect([Value(keyUuid) isEqual:@"legacy-uuid"], "the upgrade keeps the uuid");
+    Expect([Value(keyNativeConfig) isEqual:@"{\"appKey\":\"k\"}"],
+           "the upgrade drops the old binary's version from the config, and only that");
     Expect([Value(keyRoundBreadcrumb) isEqual:@"1"], "the upgrade keeps the breadcrumb");
     Expect([[NSFileManager defaultManager] removeItemAtPath:root error:NULL], "remove fixture files");
 }
@@ -963,12 +971,13 @@ static void LegacyMigrationSameBinary(void) {
     testDefaults = [TestDefaults new];
     TestDefaults *legacy = DefaultsWith(LegacyLayout(@"1.0", @"123"));
     Expect([Migrate(testDefaults, legacy) isEqualToString:@"migrated"], "the legacy layout is migrated");
-    ExpectInstallItemsCarried(legacy);
+    ExpectInstallItemsCarried(legacy, @"1.0");
     NSString *rolledBack = nil;
     NSString *purged = nil;
     NSURL *url = [RCTPushy resolveLaunchBundleURL:&rolledBack purgedVersion:&purged];
     Expect(url == nil, "the old version's state is not carried");
     Expect(Value(keyBinaryUpgradedMarker) == nil, "the same binary is no upgrade");
+    Expect([Value(keyNativeConfig) isEqual:ConfigClaiming(@"1.0")], "the same binary keeps its config");
     Expect(Value(PushyHashInfoKey(@"B")) == nil, "no version info is carried");
     Expect(Value(keyFirstLoadMarker) == nil, "no launch marker is carried");
     Expect([[NSFileManager defaultManager] removeItemAtPath:root error:NULL], "remove fixture files");
@@ -1000,7 +1009,7 @@ static void LegacyMigrationReadFailure(void) {
     Expect([result isEqualToString:@"fallback"], "an unreadable legacy store falls back");
     Expect([Contents(state) isEqual:@{keyUuid: @"legacy-uuid"}], "the fallback carries the uuid alone");
     Expect([Migrate(state, legacy) isEqualToString:@"migrated"], "the next launch migrates");
-    Expect([[state stringForKey:keyNativeConfig] isEqual:@"{\"appKey\":\"k\"}"],
+    Expect([[state stringForKey:keyNativeConfig] isEqual:ConfigClaiming(@"0.9")],
            "the next launch carries the rest");
 }
 

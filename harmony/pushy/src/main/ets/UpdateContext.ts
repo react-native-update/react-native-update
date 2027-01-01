@@ -590,11 +590,29 @@ export class UpdateContext {
     // 键保留——不走 clearExisting(那会让 getConstants 读到空的 uuid)。升级后
     // 没有运行中的热更版本,首启标记不会在本次启动里先写后删。
     this.removeKeys(UPGRADE_CLEARED, 'binary upgrade');
+    this.dropReplacedPackageVersion(currentState.packageVersion || '');
     this.writeState(nextState, {});
     this.flushInBackground('sync binary version');
     this.clearCheckCache('binary upgrade').catch(() => {
       // 已在 flushStore 里记录。
     });
+  }
+
+  // 配置在升级后保留,但其中"我是旧二进制"的声明不能留:JS 重新同步之前运行的
+  // 冷启动轮次会拿它去请求旧包的更新。内存写入,由调用方落盘。
+  private dropReplacedPackageVersion(previousPackageVersion: string): void {
+    try {
+      const config = this.readString(KEY_NATIVE_CONFIG);
+      const kept = NativePatchCore.configAfterBinaryUpgrade(
+        config,
+        previousPackageVersion,
+      );
+      if (kept !== config) {
+        this.preferences.putSync(KEY_NATIVE_CONFIG, kept);
+      }
+    } catch (e) {
+      logger.warn(TAG, `keeping the native config after the upgrade: ${getErrorMessage(e)}`);
+    }
   }
 
   /** 原生轮次的原始响应缓存(§10.3);没有时为 ''。 */

@@ -53,4 +53,11 @@ final class FlowBridge {
      * ...") for options the host must fix.
      */
     static native String normalizeConfiguration(String optionsJson);
+
+    /**
+     * The config a binary upgrade leaves behind: without packageVersion when
+     * it only repeats the replaced binary's own version, else as it was.
+     */
+    static native String configAfterBinaryUpgrade(
+        String configJson, String previousPackageVersion);
 }

@@ -421,6 +421,18 @@ std::string RunnableConfigJson(const std::string& json) {
   return flowjson::Stringify(result);
 }
 
+std::string ConfigAfterBinaryUpgrade(
+    const std::string& json, const std::string& previousPackageVersion) {
+  Value config = ParseObject(json);
+  const Value& claimed = config.Get("packageVersion");
+  if (previousPackageVersion.empty() || !claimed.IsString() ||
+      claimed.AsString() != previousPackageVersion) {
+    return json;
+  }
+  config.Remove("packageVersion");
+  return flowjson::Stringify(config);
+}
+
 bool NormalizeConfiguration(const std::string& optionsJson, std::string* out,
                             std::string* error) {
   Value result;

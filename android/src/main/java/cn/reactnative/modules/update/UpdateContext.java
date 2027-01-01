@@ -141,10 +141,11 @@ public class UpdateContext {
 
         String packageVersion = getPackageVersion();
         String buildTime = getBuildTime();
+        StateCoreResult previousState = getStateSnapshot();
         StateCoreResult nextState = syncStateWithBinaryVersion(
             packageVersion,
             buildTime,
-            getStateSnapshot()
+            previousState
         );
 
         if (nextState.changed) {
@@ -152,11 +153,34 @@ public class UpdateContext {
             cleanUp(DownloadTaskParams.DEFAULT_MAX_AGE_DAYS);
             SharedPreferences.Editor editor = this.sp.edit();
             removeKeys(editor, VersionScopedKeys.clearedOnUpgrade(sp.getAll().keySet()));
+            dropReplacedPackageVersion(editor, previousState.packageVersion);
             applyState(editor, nextState);
             persistEditor(editor, "sync state with binary version");
             clearNativeCheckCache();
         }
         startBundleHashComputation();
+    }
+
+    /**
+     * The config survives a binary upgrade, but not its claim to be the
+     * replaced binary: a cold-start round that runs before JS syncs again
+     * would ask for the old package's updates.
+     */
+    private void dropReplacedPackageVersion(
+        SharedPreferences.Editor editor, @Nullable String previousPackageVersion
+    ) {
+        String config = StoreSchema.readString(sp, StoreSchema.KEY_NATIVE_CONFIG);
+        if (config == null) {
+            return;
+        }
+        try {
+            String kept = FlowBridge.configAfterBinaryUpgrade(config, previousPackageVersion);
+            if (kept != null && !kept.equals(config)) {
+                editor.putString(StoreSchema.KEY_NATIVE_CONFIG, kept);
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "Keeping the native config as it is after the upgrade", e);
+        }
     }
 
     public String getRootDir() {

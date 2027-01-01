@@ -28,6 +28,7 @@ jstring FlowHandleResponse(JNIEnv* env, jclass, jstring response_text, jstring c
 jboolean FlowConfigsEquivalent(JNIEnv* env, jclass, jstring a, jstring b);
 jstring FlowRunnableConfig(JNIEnv* env, jclass, jstring config_json);
 jstring FlowNormalizeConfiguration(JNIEnv* env, jclass, jstring options_json);
+jstring FlowConfigAfterBinaryUpgrade(JNIEnv* env, jclass, jstring config_json, jstring previous_package_version);
 jboolean InstallRecordIsComplete(JNIEnv* env, jclass, jstring version_dir, jstring version_hash, jstring bundle_file_name);
 jstring InstallRecordCheckActivation(JNIEnv* env, jclass, jstring version_dir, jstring version_hash, jstring bundle_file_name, jboolean grandfathered);
 jstring InstallRecordSeal(JNIEnv* env, jclass, jstring staging_dir, jstring version_hash, jstring bundle_file_name, jstring artifact_sha256, jstring known_bundle_sha256);

@@ -127,6 +127,19 @@ jstring pushy::jni_natives::FlowRunnableConfig(JNIEnv* env, jclass,
   }
 }
 
+// A null return (out of memory) keeps the stored config as it is.
+jstring pushy::jni_natives::FlowConfigAfterBinaryUpgrade(
+    JNIEnv* env, jclass, jstring configJson, jstring previousPackageVersion) {
+  try {
+    return ToJString(
+        env, flowcore::ConfigAfterBinaryUpgrade(
+                 pushy::jni_util::JStringToString(env, configJson),
+                 pushy::jni_util::JStringToString(env, previousPackageVersion)));
+  } catch (...) {
+    return nullptr;
+  }
+}
+
 // Throws IllegalArgumentException("Invalid native configuration: ...") for
 // options the host must fix; null only when memory ran out.
 jstring pushy::jni_natives::FlowNormalizeConfiguration(JNIEnv* env, jclass,

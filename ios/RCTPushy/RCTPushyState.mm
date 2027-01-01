@@ -54,7 +54,8 @@ PUSHY_HIDDEN NSString *const keyRoundBreadcrumb = @"nativeCheckIncomplete";
 // Identifies the install for gray-release bucketing: must never change.
 PUSHY_HIDDEN NSString *const keyUuid = @"uuid";
 // The persisted native check config (JS syncNativeConfig or the host) the
-// cold-start round and the crash hold run from.
+// cold-start round and the crash hold run from. A binary upgrade drops the
+// old binary's own packageVersion from it (ConfigAfterBinaryUpgrade).
 PUSHY_HIDDEN NSString *const keyNativeConfig = @"nativeConfig";
 // "<binary identity>|<sha256>" of the embedded bundle: keyed by the binary,
 // so it invalidates itself on upgrade.

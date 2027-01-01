@@ -1445,6 +1445,16 @@ static napi_value FlowNormalizeConfiguration(napi_env env,
   return NewString(env, config);
 }
 
+// configAfterBinaryUpgrade(configJson, previousPackageVersion)
+static napi_value FlowConfigAfterBinaryUpgrade(napi_env env,
+                                               napi_callback_info info) {
+  std::string args[5];
+  if (!GetStringArgs(env, info, "configAfterBinaryUpgrade", 2, 0, args)) {
+    return nullptr;
+  }
+  return NewString(env, flowcore::ConfigAfterBinaryUpgrade(args[0], args[1]));
+}
+
 // ---- resumable download (patch_core/resume_plan.h) ----
 // Strings in (null/undefined read as ""), JSON text out; DownloadTask.ts
 // keeps the IO.
@@ -1563,6 +1573,7 @@ napi_value Init(napi_env env, napi_value exports) {
       !ExportFunction(env, exports, "configsEquivalent", Guarded<FlowConfigsEquivalent>) ||
       !ExportFunction(env, exports, "runnableConfig", Guarded<FlowRunnableConfig>) ||
       !ExportFunction(env, exports, "normalizeConfiguration", Guarded<FlowNormalizeConfiguration>) ||
+      !ExportFunction(env, exports, "configAfterBinaryUpgrade", Guarded<FlowConfigAfterBinaryUpgrade>) ||
       !ExportFunction(env, exports, "resumePlanRequest", Guarded<ResumePlanRequest>) ||
       !ExportFunction(env, exports, "resumeClassifyResponse", Guarded<ResumeClassifyResponse>) ||
       !ExportFunction(env, exports, "resumeSidecar", Guarded<ResumeSidecar>) ||

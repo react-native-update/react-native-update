@@ -63,6 +63,16 @@ RunnableConfig ParseRunnableConfig(const std::string& json);
 // config itself when it needs more fields.
 std::string RunnableConfigJson(const std::string& json);
 
+// The config a binary upgrade leaves behind. `previousPackageVersion` is the
+// replaced binary's own version: a config that claims exactly that only
+// repeats the old binary's identity (released JS always wrote it), and the
+// round would keep asking as a package that is no longer installed. That
+// claim is dropped; any other packageVersion is a deliberate override and
+// everything else in the config is kept. Returns `json` itself when there is
+// nothing to drop, a malformed config included.
+std::string ConfigAfterBinaryUpgrade(const std::string& json,
+                                     const std::string& previousPackageVersion);
+
 // Validates the options a host passes to configure() (a JSON object) and
 // returns the config to persist:
 //   {appKey, endpoints, queryUrls, afterDownload, disabled, rnu, rn,

@@ -2,6 +2,7 @@
 // bundle this launch loads, where downloaded versions live, and the
 // packageVersion/buildTime pair that detects a rebuilt binary.
 #import "RCTPushyInternal.h"
+#include "../../cpp/update_flow_core/native_config.h"
 
 // The version whose bundle this process actually loaded (resolved in
 // +bundleURL). resetToPackagedBundle must not delete its directory: update
@@ -80,6 +81,15 @@ static NSString *PushyReadBuildTime(void) {
                                 PushyKeyPrefixesClearedOnUpgrade());
                 [PushyCacheDefaults() removeObjectForKey:keyCheckCache];
                 PushyWriteMarker(defaults, keyBinaryUpgradedMarker, YES);
+                // The config stays, but not its claim to be the replaced
+                // binary: a round that runs before JS syncs again would ask
+                // for the old package's updates.
+                NSString *config = PushyReadString(defaults, keyNativeConfig);
+                if (config != nil) {
+                    PushyWriteString(defaults, keyNativeConfig,
+                                     PushyFromStdString(flowcore::ConfigAfterBinaryUpgrade(
+                                         PushyToStdString(config), state.package_version)));
+                }
                 state = sync.state;
                 PushyApplyStateToDefaults(defaults, state);
             }
