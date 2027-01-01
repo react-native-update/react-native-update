@@ -102,6 +102,7 @@ static id failSnapshotOn = nil;
 @interface TestDefaults : NSObject {
     NSMutableDictionary<NSString *, id> *_values;
 }
++ (instancetype)standardUserDefaults;
 - (void)setObject:(id)value forKey:(NSString *)key;
 - (void)removeObjectForKey:(NSString *)key;
 - (id)objectForKey:(NSString *)key;
@@ -118,7 +119,11 @@ static void ObserveWrite(void) {
     }
 }
 
+// The host app's own domain; production only reads it.
+static TestDefaults *hostDefaults;
+
 @implementation TestDefaults
++ (instancetype)standardUserDefaults { return hostDefaults; }
 - (instancetype)init {
     self = [super init];
     if (self) { _values = [NSMutableDictionary new]; }
@@ -408,6 +413,7 @@ static void SetUp(Order selected) {
     networkPath = YES;
     testDefaults = [TestDefaults new];
     testCacheDefaults = [TestDefaults new];
+    hostDefaults = [TestDefaults new];
     fetchesStarted = 0;
     engine = [RCTPushy new];
     root = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -1015,6 +1021,38 @@ static void BinaryUpgradeClearsVersionKeys(void) {
     Expect([[NSFileManager defaultManager] removeItemAtPath:root error:NULL], "remove fixture files");
 }
 
+// The config's claim to be the replaced binary goes with it, also when SDK
+// 10.51 to 10.55 kept that binary's version under an unprefixed key.
+static void BinaryUpgradeDropsReplacedPackageVersion(void) {
+    struct { const char *stored; NSString *host; NSString *claimed; bool kept; } cases[] = {
+        {"0.9", nil, @"0.9", false},
+        {"0.9", nil, @"override", true},
+        {"", @"0.9", @"0.9", false},
+        {"", @"0.9", @"override", true},
+        {"", nil, @"0.9", true},
+        {"0.9", @"host", @"host", true},
+    };
+    for (const auto &test : cases) {
+        SetUp(Order::ResetFirst);
+        PushyWithStateLock(^{
+            pushy::state::State state;
+            state.package_version = test.stored;
+            PushyApplyStateToDefaults(testDefaults, state);
+            [testDefaults setObject:[NSString stringWithFormat:
+                @"{\"appKey\":\"k\",\"packageVersion\":\"%@\"}", test.claimed]
+                forKey:keyNativeConfig];
+            if (test.host != nil) { [hostDefaults setObject:test.host forKey:@"packageVersion"]; }
+        });
+        NSString *rolledBack = nil;
+        NSString *purged = nil;
+        [RCTPushy resolveLaunchBundleURL:&rolledBack purgedVersion:&purged];
+        Expect([Value(keyNativeConfig) containsString:@"packageVersion"] == test.kept,
+               "only the replaced binary's version is dropped");
+        Expect([[NSFileManager defaultManager] removeItemAtPath:root error:NULL],
+               "remove fixture files");
+    }
+}
+
 // CODE_AUDIT 4.4: a C++ exception from the shared cores is caught at the
 // entry point, with its reason, and never leaves the state lock held. The
 // launch falls back to the packaged bundle and still schedules the round.
@@ -1256,6 +1294,8 @@ int main(int argc, char **argv) {
             {"round_commit_verifies", RoundCommitVerifies},
             {"incompatible_bundle", IncompatibleBundle},
             {"binary_upgrade_clears_version_keys", BinaryUpgradeClearsVersionKeys},
+            {"binary_upgrade_drops_replaced_package_version",
+             BinaryUpgradeDropsReplacedPackageVersion},
             {"cpp_exception_boundary", CppExceptionBoundary},
             {"stored_items_vectors", StoredItemsVectors},
             {"legacy_migration_upgrade", LegacyMigrationUpgrade},

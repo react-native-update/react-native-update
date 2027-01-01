@@ -86,9 +86,17 @@ static NSString *PushyReadBuildTime(void) {
                 // for the old package's updates.
                 NSString *config = PushyReadString(defaults, keyNativeConfig);
                 if (config != nil) {
+                    // SDK 10.51 to 10.55 kept the binary's version under an
+                    // unprefixed key, which the migration leaves alone: it
+                    // may be the host's. Comparing with it is harmless.
+                    std::string replaced = state.package_version;
+                    if (replaced.empty()) {
+                        replaced = PushyToStdString(PushyReadString(
+                            [NSUserDefaults standardUserDefaults], @"packageVersion"));
+                    }
                     PushyWriteString(defaults, keyNativeConfig,
                                      PushyFromStdString(flowcore::ConfigAfterBinaryUpgrade(
-                                         PushyToStdString(config), state.package_version)));
+                                         PushyToStdString(config), replaced)));
                 }
                 state = sync.state;
                 PushyApplyStateToDefaults(defaults, state);
