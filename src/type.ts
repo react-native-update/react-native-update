@@ -120,6 +120,9 @@ export type EventType =
   // pdiff copiesCrc verification failures (BUNDLEHASH_MIGRATION §4.2.1) in
   // the field.
   | 'downloadFallback'
+  // The native side refused a downloaded version whose Hermes bytecode this
+  // binary cannot run: neither a rollback nor a failed patch. Once per hash.
+  | 'incompatibleBundle'
   | 'errorRestart'
   | 'errorSwitchVersion'
   | 'downloadingApk'

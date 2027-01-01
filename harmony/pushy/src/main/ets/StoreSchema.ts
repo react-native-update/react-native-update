@@ -47,6 +47,12 @@ export const KEY_NATIVE_CONFIG = 'nativeConfig';
 // "<binary identity>|<sha256>" of the embedded bundle: keyed by the binary,
 // so it invalidates itself on upgrade.
 export const KEY_BUNDLE_HASH_CACHE = 'bundleHashCache';
+// "<binary identity>|<version>": the Hermes bytecode version of the embedded
+// bundle, kept like the bundle hash cache. Never stored when unknown.
+export const KEY_BYTECODE_VERSION_CACHE = 'bytecodeVersionCache';
+// The downloaded versions this binary cannot run (cpp/patch_core/
+// bytecode_check.h): treated as no update, reported once by JS.
+export const KEY_REFUSED_VERSIONS = 'refusedVersions';
 // </generated:store-schema>
 
 const TAG = 'PushyStore';

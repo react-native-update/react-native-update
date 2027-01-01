@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include "cpp/patch_core/state_core.h"
+#include "cpp/patch_core/bytecode_check.h"
 #include "cpp/patch_core/patch_core.h"
 #include "cpp/patch_core/error_codes.h"
 #include "cpp/patch_core/digest.h"
@@ -213,6 +214,7 @@ Status CleanupOldEntries(const std::string&, const std::vector<std::string>&,
 
 @interface RCTPushyInstaller : NSObject
 + (BOOL)switchVersion:(NSString *)hash error:(NSError **)error;
++ (void)removeRefusedVersion:(NSString *)hash;
 @end
 
 @interface RCTPushyOrchestrator : NSObject
@@ -776,6 +778,122 @@ static void RoundCommitVerifies(void) {
     Expect([[NSFileManager defaultManager] removeItemAtPath:root error:NULL], "remove fixture files");
 }
 
+// The Hermes bytecode version check (cpp/patch_core/bytecode_check.h): only
+// the embedded bundle's own version is activated or launched.
+static NSData *Bytecode(uint8_t version) {
+    const uint8_t bytes[] = {0xc6, 0x1f, 0xbc, 0x03, 0xc1, 0x03, 0x19, 0x1f,
+                             version, 0, 0, 0, 'b', 'o', 'd', 'y'};
+    return [NSData dataWithBytes:bytes length:sizeof(bytes)];
+}
+
+static NSString *InstallVersion(NSString *hash, NSData *bundle) {
+    NSString *dir = PushyVersionDir(hash);
+    NSFileManager *files = NSFileManager.defaultManager;
+    [files removeItemAtPath:dir error:nil];
+    Expect([files createDirectoryAtPath:dir withIntermediateDirectories:YES
+                             attributes:nil error:nil], "create version directory");
+    Expect([bundle writeToFile:[dir stringByAppendingPathComponent:BUNDLE_FILE_NAME]
+                    atomically:YES], "write version bundle");
+    Expect(pushy::install_record::Seal(PushyToStdString(dir), PushyToStdString(hash),
+                                       PushyToStdString(BUNDLE_FILE_NAME), "", "").status.ok,
+           "seal version");
+    return dir;
+}
+
+static void SetState(const char *current, const char *last, bool firstTime, bool firstTimeOk) {
+    PushyWithStateLock(^{
+        ignoreRollback.store(false);  // as in a new process
+        PushyWriteMarker(testDefaults, keyFirstLoadMarker, NO);
+        pushy::state::State state = PushyStateFromDefaults(testDefaults);
+        state.current_version = current;
+        state.last_version = last;
+        state.first_time = firstTime;
+        state.first_time_ok = firstTimeOk;
+        state.rolled_back_version = "";
+        PushyApplyStateToDefaults(testDefaults, state);
+    });
+}
+
+static NSString *LaunchedVersion(NSString **rolledBack) {
+    NSString *purged = nil;
+    NSURL *url = [RCTPushy resolveLaunchBundleURL:rolledBack purgedVersion:&purged];
+    return url == nil ? @"" : url.URLByDeletingLastPathComponent.lastPathComponent;
+}
+
+static void IncompatibleBundle(void) {
+    SetUp(Order::CloseFirst);
+    dispatch_block_t drainFiles = ^{ dispatch_sync(PushyFileQueue(), ^{}); };
+    auto embed = ^(NSData *bundle) {
+        Expect([bundle writeToURL:[RCTPushy binaryBundleURL] atomically:YES], "embed bundle");
+    };
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *badDir = InstallVersion(@"bad", Bytecode(96));
+    InstallVersion(@"good", Bytecode(99));
+    NSError *error = nil;
+    NSString *rolledBack = nil;
+
+    // Anything unknown on either side behaves as without the check.
+    SetState("A", "", false, true);
+    Expect([RCTPushyInstaller switchVersion:@"bad" error:&error],
+           "an embedded bundle that is not bytecode refuses nothing");
+    Expect([files removeItemAtURL:[RCTPushy binaryBundleURL] error:nil], "no embedded bundle");
+    Expect([RCTPushyInstaller switchVersion:@"bad" error:&error],
+           "a missing embedded bundle refuses nothing");
+    Expect([LaunchedVersion(&rolledBack) isEqual:@"bad"], "and is launched");
+    PushyWithStateLock(^{ pushyLaunchVersion = nil; });
+    embed(Bytecode(99));
+    Expect([RCTPushyInstaller switchVersion:@"B" error:&error],
+           "a downloaded bundle that is not bytecode is not refused");
+    Expect(Value(keyRefusedVersions) == nil, "nothing was refused");
+
+    // Activation: JS and the native round share the gate.
+    SetState("good", "", false, true);
+    Expect(![RCTPushyInstaller switchVersion:@"bad" error:&error], "refuse a switch");
+    Expect([error.domain isEqual:@(pushy::error_codes::kIncompatibleBundle)], "its own code");
+    Expect(State().current_version == "good" && State().first_time_ok, "state is untouched");
+    Expect([Value(keyRefusedVersions) isEqual:@"{\"bad\":\"hbc 96 != 99\"}"], "remembered");
+    drainFiles();
+    Expect(![files fileExistsAtPath:badDir], "the refused version is deleted");
+    Expect([RCTPushyInstaller switchVersion:@"good" error:&error], "the same version activates");
+    InstallVersion(@"bad", Bytecode(96));
+    BOOL activated = YES;
+    Expect(![RCTPushyOrchestrator commitRoundWithGeneration:0 configGeneration:0
+                hashInfo:nil activate:@"bad" cache:@"{}" activated:&activated
+                verifyError:&error] && !activated, "refuse a round's activation");
+
+    // Launch: the first load of a refused version is never consumed.
+    drainFiles();
+    badDir = InstallVersion(@"bad", Bytecode(96));
+    SetState("bad", "good", true, false);
+    Expect([LaunchedVersion(&rolledBack) isEqual:@"good"], "the previous version is launched");
+    Expect(rolledBack == nil && State().rolled_back_version.empty(), "without a rollback");
+    Expect(State().current_version == "good" && State().last_version.empty() &&
+           !State().first_time && State().first_time_ok, "its first load stays settled");
+    Expect(Value(keyFirstLoadMarker) == nil && !ignoreRollback.load(), "no first load");
+    drainFiles();
+    Expect(![files fileExistsAtPath:badDir], "the refused version is deleted at launch");
+
+    // A consumed, never marked first load of it is no rollback either.
+    InstallVersion(@"bad", Bytecode(96));
+    SetState("bad", "", false, false);
+    Expect([LaunchedVersion(&rolledBack) isEqual:@""], "the packaged bundle is launched");
+    Expect(rolledBack == nil, "without a rollback");
+
+    // A genuine rollback never returns to a refused version.
+    drainFiles();
+    InstallVersion(@"bad", Bytecode(96));
+    SetState("good", "bad", false, false);
+    Expect([LaunchedVersion(&rolledBack) isEqual:@""], "skip the refused last version");
+    Expect([rolledBack isEqual:@"good"], "the rollback itself is kept");
+
+    // Cleared with the binary it was true for.
+    PushyWithStateLock(^{ [testDefaults setObject:@"100" forKey:keyBuildTime]; });
+    LaunchedVersion(&rolledBack);
+    Expect(Value(keyRefusedVersions) == nil, "an upgrade forgets the refusals");
+    drainFiles();
+    Expect([files removeItemAtPath:root error:NULL], "remove fixture files");
+}
+
 // A binary upgrade drops what belonged to the old binary's versions — their
 // info, the first-load marker, the response cache — and keeps the install's
 // own keys, the same on every platform (scripts/contract.ts storedItems).
@@ -1046,6 +1164,7 @@ int main(int argc, char **argv) {
             {"install_record_activation", InstallRecordActivation},
             {"switch_version_records", SwitchVersionRecords},
             {"round_commit_verifies", RoundCommitVerifies},
+            {"incompatible_bundle", IncompatibleBundle},
             {"binary_upgrade_clears_version_keys", BinaryUpgradeClearsVersionKeys},
             {"cpp_exception_boundary", CppExceptionBoundary},
             {"stored_items_vectors", StoredItemsVectors},

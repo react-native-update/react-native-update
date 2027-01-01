@@ -72,7 +72,21 @@ size_t Counter(const Value& value) {
                        : static_cast<size_t>(number);
 }
 
-// { packageVersion, currentVersion, uuid, rolledBackVersion } — what
+// The hashes of the host's refused versions (patch_core/bytecode_check.h).
+Value RefusedHashes(const Value& refused) {
+  Value hashes = Value::Array();
+  bool ok = false;
+  const Value entries = flowjson::Parse(refused.AsString(), &ok);
+  if (ok) {
+    for (const auto& entry : entries.members()) {
+      hashes.Push(Value::String(entry.first));
+    }
+  }
+  return hashes;
+}
+
+// { packageVersion, currentVersion, uuid, rolledBackVersion,
+// refusedVersions } — what
 // HandleResponse keys its decision on.
 Value Identity(const Value& config, const Value& env) {
   const Value& configured = config.Get("packageVersion");
@@ -84,6 +98,7 @@ Value Identity(const Value& config, const Value& env) {
   identity.Set("currentVersion", env.Get("currentVersion"));
   identity.Set("uuid", StringOr(env.Get("uuid"), ""));
   identity.Set("rolledBackVersion", env.Get("rolledBackVersion"));
+  identity.Set("refusedVersions", RefusedHashes(env.Get("refusedVersions")));
   return identity;
 }
 

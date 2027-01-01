@@ -39,6 +39,7 @@ const UPDATE_ERROR_CODES = [
   'UNSUPPORTED_PLATFORM',
   'APK_INSTALL_PERMISSION_REQUIRED',
   'APK_INSTALL_FAILED',
+  'INCOMPATIBLE_BUNDLE',
   // </generated:native-error-codes>
 ] as const;
 

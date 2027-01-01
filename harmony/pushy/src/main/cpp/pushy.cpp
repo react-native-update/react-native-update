@@ -17,8 +17,10 @@
 
 #include "archive_limits.h"
 #include "archive_patch_core.h"
+#include "bytecode_check.h"
 #include "digest.h"
 #include "install_record.h"
+#include "hbc_transform.h"
 #include "hbc_transform_wire.h"
 #include "patch_core.h"
 #include "resume_plan.h"
@@ -500,6 +502,9 @@ napi_value RunStateCore(napi_env env, napi_callback_info info) {
       return NewStateResult(env, pushy::state::ClearFirstTime(state));
     case StateOperation::kClearRollbackMark:
       return NewStateResult(env, pushy::state::ClearRollbackMark(state));
+    case StateOperation::kDropIncompatible:
+      return NewStateResult(
+          env, pushy::state::DropIncompatible(state, string_arg));
     case StateOperation::kResolveLaunch: {
       const pushy::state::LaunchDecision decision =
           pushy::state::ResolveLaunchState(state, flag_a, flag_b);
@@ -1455,6 +1460,57 @@ static napi_value FlowConfigAfterBinaryUpgrade(napi_env env,
   return NewString(env, flowcore::ConfigAfterBinaryUpgrade(args[0], args[1]));
 }
 
+// ---- bytecode version check (patch_core/bytecode_check.h) ----
+
+// bytecodeVersionOfRawFd(fd, offset, length): the embedded bundle is a range
+// of the HAP. Reads its first bytes only, so it may run on the launch path.
+static napi_value BytecodeVersionOfRawFd(napi_env env, napi_callback_info info) {
+  int64_t args[3] = {0, 0, 0};
+  if (!GetInt64Args(env, info, "bytecodeVersionOfRawFd", 3, args)) {
+    return nullptr;
+  }
+  uint8_t header[pushy::hbc::kVersionedHeaderSize];
+  uint32_t version = 0;
+  if (args[2] >= static_cast<int64_t>(sizeof(header)) &&
+      pread(static_cast<int>(args[0]), header, sizeof(header),
+            static_cast<off_t>(args[1])) ==
+          static_cast<ssize_t>(sizeof(header))) {
+    version = pushy::hbc::BytecodeVersion(header, sizeof(header));
+  }
+  napi_value result = nullptr;
+  napi_create_uint32(env, version, &result);
+  return result;
+}
+
+// bytecodeMismatch(bundlePath, embeddedVersion): "" when nothing is wrong.
+static napi_value BytecodeMismatch(napi_env env, napi_callback_info info) {
+  napi_value args[2] = {nullptr, nullptr};
+  std::string text[2];
+  double embedded_version = 0;
+  if (!GetFlowArgs(env, info, "bytecodeMismatch", 2, 0b01, args, text) ||
+      !GetFlowNumber(env, args[1], "bytecodeMismatch", &embedded_version)) {
+    return nullptr;
+  }
+  return NewString(env, pushy::bytecode::Mismatch(
+                            text[0], static_cast<uint32_t>(embedded_version)));
+}
+
+static napi_value AddRefusedVersion(napi_env env, napi_callback_info info) {
+  std::string args[3];
+  if (!GetStringArgs(env, info, "addRefusedVersion", 3, 0, args)) {
+    return nullptr;
+  }
+  return NewString(env, pushy::bytecode::AddRefused(args[0], args[1], args[2]));
+}
+
+static napi_value MarkRefusedReported(napi_env env, napi_callback_info info) {
+  std::string args[1];
+  if (!GetStringArgs(env, info, "markRefusedReported", 1, 0, args)) {
+    return nullptr;
+  }
+  return NewString(env, pushy::bytecode::MarkReported(args[0]));
+}
+
 // ---- resumable download (patch_core/resume_plan.h) ----
 // Strings in (null/undefined read as ""), JSON text out; DownloadTask.ts
 // keeps the IO.
@@ -1556,6 +1612,10 @@ napi_value Init(napi_env env, napi_value exports) {
       !ExportFunction(env, exports, "cleanupOldEntries", Guarded<CleanupOldEntries>) ||
       !ExportFunction(env, exports, "sha256HexFileAsync", Guarded<Sha256HexFileAsync>) ||
       !ExportFunction(env, exports, "sha256HexRawFdAsync", Guarded<Sha256HexRawFdAsync>) ||
+      !ExportFunction(env, exports, "bytecodeVersionOfRawFd", Guarded<BytecodeVersionOfRawFd>) ||
+      !ExportFunction(env, exports, "bytecodeMismatch", Guarded<BytecodeMismatch>) ||
+      !ExportFunction(env, exports, "addRefusedVersion", Guarded<AddRefusedVersion>) ||
+      !ExportFunction(env, exports, "markRefusedReported", Guarded<MarkRefusedReported>) ||
       !ExportFunction(env, exports, "isInstallComplete", Guarded<InstallRecordIsComplete>) ||
       !ExportFunction(env, exports, "recordedBundleSha256", Guarded<InstallRecordBundleSha256>) ||
       !ExportFunction(env, exports, "sealInstallRecord", Guarded<SealInstallRecord>) ||

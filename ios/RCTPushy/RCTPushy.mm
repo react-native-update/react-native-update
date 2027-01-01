@@ -1,5 +1,6 @@
 #import "RCTPushyInternal.h"
 #import "RCTPushyConfiguration.h"
+#include "../../cpp/patch_core/bytecode_check.h"
 #include "../../cpp/patch_core/error_codes.h"
 #include "../../cpp/patch_core/hbc_transform_wire.h"
 #include "../../cpp/patch_core/patch_core.h"
@@ -189,6 +190,14 @@ RCT_EXPORT_MODULE(RCTPushy);
         ret[@"rolledBackVersion"] = rolledBackVersion;
         if (isFirstTime) {
             ret[@"isFirstTime"] = @YES;
+        }
+        // {"<hash>": detail}, the detail only the first time so that JS
+        // reports each refused version once.
+        NSString *refused = PushyReadString(defaults, keyRefusedVersions);
+        ret[@"refusedVersions"] = refused ?: @"";
+        if (refused != nil) {
+            PushyWriteString(defaults, keyRefusedVersions, PushyFromStdString(
+                pushy::bytecode::MarkReported(PushyToStdString(refused))));
         }
         ret[@"uuid"] = PushyReadString(defaults, keyUuid);
         ret[@"isUsingBundleUrl"] = @(pushyIsUsingBundleUrl.load());

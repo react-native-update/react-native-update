@@ -41,7 +41,10 @@ final class StateSerialRunner {
             try {
                 operation.run();
             } catch (Throwable error) {
-                promise.reject(errorCode, operationName + " failed", error);
+                promise.reject(
+                    error instanceof IncompatibleBundleException
+                        ? ErrorCodes.INCOMPATIBLE_BUNDLE : errorCode,
+                    operationName + " failed", error);
             }
         });
     }

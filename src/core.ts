@@ -75,6 +75,7 @@ const PushyConstants: Record<string, any> = isWebPlatform
       currentVersion: '',
       isFirstTime: false,
       rolledBackVersion: '',
+      refusedVersions: '',
       buildTime: '',
       uuid: '',
       currentVersionInfo: '',
@@ -132,6 +133,27 @@ export const currentBundleSha256: string =
 export const isFirstTime: boolean = !!PushyConstants.isFirstTime;
 export const rolledBackVersion: string = PushyConstants.rolledBackVersion || '';
 export const isRolledBack: boolean = !!rolledBackVersion;
+
+/**
+ * Downloaded versions this binary cannot run, refused by the native side: no
+ * update for it. Grows when a switch is refused in this process.
+ */
+export const refusedVersions = new Set<string>();
+/** The refusals not reported yet, as [hash, "hbc 96 != 99"]. */
+export const unreportedRefusals: [string, string][] = [];
+if (PushyConstants.refusedVersions) {
+  try {
+    const refused = Object.entries(JSON.parse(PushyConstants.refusedVersions));
+    for (const [hash, detail] of refused) {
+      refusedVersions.add(hash);
+      if (detail) {
+        unreportedRefusals.push([hash, String(detail)]);
+      }
+    }
+  } catch (e: any) {
+    log('invalid refusedVersions:', e?.message || e);
+  }
+}
 
 export const buildTime: string = PushyConstants.buildTime;
 // 原生 patch 内核可消费的 diff 轨道版本(2 = hdiffv2 轨道:HBC 变换 +

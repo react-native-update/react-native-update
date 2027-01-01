@@ -1,5 +1,6 @@
 #include "../archive_limits.h"
 #include "../archive_patch_core.h"
+#include "../bytecode_check.h"
 #include "../digest.h"
 #include "../install_record.h"
 #include "../patch_core.h"
@@ -969,6 +970,97 @@ void TestStateCoreSwitchToSameVersion() {
   Expect(!switched.first_time_ok, "first_time_ok should be false");
 }
 
+void TestStateCoreDropIncompatible() {
+  State state;
+  state.package_version = "1.0";
+  state.current_version = "bad";
+  state.last_version = "good";
+  state.first_time = true;
+  state.first_time_ok = false;
+
+  State dropped = pushy::state::DropIncompatible(state, "bad");
+  ExpectEq(dropped.current_version, "good", "the last version takes over");
+  Expect(dropped.last_version.empty(), "last_version is used up");
+  Expect(!dropped.first_time && dropped.first_time_ok,
+         "the previous version's first load is settled");
+  Expect(dropped.rolled_back_version.empty(), "a refusal is not a rollback");
+  ExpectEq(dropped.package_version, "1.0", "the binary identity is kept");
+  const LaunchDecision launch =
+      pushy::state::ResolveLaunchState(dropped, false, true);
+  ExpectEq(launch.load_version, "good", "the next launch loads it");
+  Expect(!launch.did_rollback && !launch.consumed_first_time,
+         "without a rollback or a first load");
+
+  // A consumed first load that was never marked successful.
+  state.first_time = false;
+  Expect(pushy::state::DropIncompatible(state, "bad").first_time_ok,
+         "a refused version does not trigger the crash protection");
+
+  // The version a rollback would return to.
+  state.first_time = true;
+  dropped = pushy::state::DropIncompatible(state, "good");
+  ExpectEq(dropped.current_version, "bad", "the current version is kept");
+  Expect(dropped.last_version.empty(), "nothing to roll back to");
+  Expect(dropped.first_time && !dropped.first_time_ok,
+         "the current version's first load is untouched");
+
+  state.last_version = "bad";
+  state.rolled_back_version = "other";
+  dropped = pushy::state::DropIncompatible(state, "bad");
+  Expect(dropped.current_version.empty(), "nothing else to launch");
+  ExpectEq(dropped.rolled_back_version, "other", "an existing mark is kept");
+  ExpectEq(pushy::state::DropIncompatible(state, "unknown").current_version,
+           "bad", "an unrelated version changes nothing");
+  State empty;
+  Expect(pushy::state::DropIncompatible(empty, "").first_time_ok,
+         "the packaged bundle has nothing to drop");
+}
+
+void TestBytecodeCheck() {
+  using pushy::bytecode::AddRefused;
+  using pushy::bytecode::MarkReported;
+  using pushy::bytecode::Mismatch;
+  using pushy::bytecode::VersionOfFile;
+  TempDir temp;
+  const std::string v96 = JoinPath(g_fixtures_dir, "v96.hbc");
+  const std::string v98 = JoinPath(g_fixtures_dir, "v98.hbc");
+  Expect(VersionOfFile(v96) == 96, "v96 fixture");
+  Expect(VersionOfFile(v98) == 98, "v98 fixture");
+
+  const std::string header = ReadFile(v96).substr(0, 12);
+  const auto version_of = [&](const std::string& bytes) {
+    const std::string path = JoinPath(temp.path, "bundle");
+    WriteFile(path, bytes);
+    return VersionOfFile(path);
+  };
+  Expect(version_of(header) == 96, "the header is enough");
+  Expect(version_of(header.substr(0, 11)) == 0, "truncated header");
+  Expect(version_of("") == 0, "empty file");
+  Expect(version_of("var __BUNDLE_START_TIME__=0;") == 0, "plain JS");
+  Expect(version_of("x" + header) == 0, "the magic must come first");
+  Expect(VersionOfFile(JoinPath(temp.path, "absent")) == 0, "missing file");
+  Expect(VersionOfFile(temp.path) == 0, "a directory");
+
+  ExpectEq(Mismatch(v96, 98), "hbc 96 != 98", "older bundle");
+  ExpectEq(Mismatch(v98, 96), "hbc 98 != 96", "newer bundle");
+  ExpectEq(Mismatch(v96, 96), "", "same version");
+  ExpectEq(Mismatch(v96, 0), "", "unknown embedded version");
+  ExpectEq(Mismatch(JoinPath(temp.path, "absent"), 96), "", "unknown bundle");
+
+  const std::string one = AddRefused("", "a", "hbc 96 != 99");
+  ExpectEq(one, "{\"a\":\"hbc 96 != 99\"}", "first refusal");
+  ExpectEq(AddRefused(one, "b", "d"), "{\"a\":\"hbc 96 != 99\",\"b\":\"d\"}",
+           "second refusal");
+  ExpectEq(MarkReported(one), "{\"a\":\"\"}", "reported");
+  ExpectEq(AddRefused(MarkReported(one), "a", "hbc 96 != 99"), "{\"a\":\"\"}",
+           "a reported hash is not reported again");
+  for (const char* malformed : {"", "{", "[]", "null", "\"a\""}) {
+    ExpectEq(MarkReported(malformed), "{}", "malformed reads as empty");
+    ExpectEq(AddRefused(malformed, "a", "d"), "{\"a\":\"d\"}",
+             "malformed is replaced");
+  }
+}
+
 // NIST FIPS 180-4 vectors. These anchor the C++ implementation (iOS/Harmony)
 // and, by transitivity, Android's java.security.MessageDigest and the CLI's
 // node:crypto to the same standard — the bundleHash produced on any of them
@@ -1920,6 +2012,8 @@ int main(int argc, char** argv) {
       {"ArchivePatchCoreHarmonyBundlePatchFromPackage", TestArchivePatchCoreHarmonyBundlePatchFromPackage},
       {"StateCoreRollbackToEmptyVersion", TestStateCoreRollbackToEmptyVersion},
       {"StateCoreForgetPurgedVersions", TestStateCoreForgetPurgedVersions},
+      {"StateCoreDropIncompatible", TestStateCoreDropIncompatible},
+      {"BytecodeCheck", TestBytecodeCheck},
       {"StateCoreResolveLaunchNoCurrentVersion", TestStateCoreResolveLaunchNoCurrentVersion},
       {"StateCoreSwitchToSameVersion", TestStateCoreSwitchToSameVersion},
       {"Sha256KnownVectors", TestSha256KnownVectors},

@@ -7,6 +7,7 @@ import {
   nativeMethod,
   PushyModule,
   pushyNativeEventEmitter,
+  refusedVersions,
   rolledBackVersion,
   setLocalHashInfo,
   supportedSlowSwitchVersion,
@@ -57,6 +58,10 @@ export class Downloader {
       (await options.beforeDownloadUpdate(updateInfo)) === false
     ) {
       log('beforeDownloadUpdate returned false, skipping download');
+      return;
+    }
+    if (updateInfo.hash && refusedVersions.has(updateInfo.hash)) {
+      log(`hash ${updateInfo.hash} cannot run on this binary, ignored`);
       return;
     }
     const decision = decideDownload(

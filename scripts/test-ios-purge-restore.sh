@@ -39,6 +39,7 @@ build() {
     -I"$ROOT_DIR" -I"$destination" -I"$ROOT_DIR/cpp/patch_core" \
     "$TEST_DIR/purge_restore_test.mm" "$ROOT_DIR/cpp/patch_core/state_core.cpp" \
     "$ROOT_DIR/cpp/patch_core/stored_items.cpp" \
+    "$ROOT_DIR/cpp/patch_core/bytecode_check.cpp" "$ROOT_DIR/cpp/patch_core/hbc_transform.cpp" \
     "$ROOT_DIR/cpp/patch_core/digest.cpp" "$destination/install_record.cpp" \
     "$ROOT_DIR"/cpp/update_flow_core/*.cpp \
     "$ROOT_DIR/ios/RCTPushy/RCTPushyConfiguration.mm" \

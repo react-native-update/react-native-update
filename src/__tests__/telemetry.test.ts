@@ -29,6 +29,22 @@ describe('resolveServerEventType', () => {
     ).toBeUndefined();
   });
 
+  test('a refused bundle is neither a failed patch nor a rollback', () => {
+    expect(resolveServerEventType('incompatibleBundle')).toBe(
+      'incompatible_bundle'
+    );
+    expect(
+      resolveServerEventType('errorSwitchVersion', 'INCOMPATIBLE_BUNDLE')
+    ).toBeUndefined();
+    expect(
+      resolveServerEventHash({
+        serverType: 'incompatible_bundle',
+        data: { newVersion: 'refused' },
+        currentVersion: 'running',
+      })
+    ).toBe('refused');
+  });
+
   test('splits errorUpdate by underlying native code', () => {
     expect(resolveServerEventType('errorUpdate', 'DOWNLOAD_FAILED')).toBe(
       'download_fail'

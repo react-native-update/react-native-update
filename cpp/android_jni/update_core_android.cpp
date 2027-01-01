@@ -343,6 +343,10 @@ jobject pushy::jni_natives::RunStateCore(
           case StateOperation::kClearRollbackMark:
             return NewStateCoreResult(
                 env, pushy::state::ClearRollbackMark(state));
+          case StateOperation::kDropIncompatible:
+            return NewStateCoreResult(
+                env, pushy::state::DropIncompatible(
+                         state, JStringToString(env, string_arg)));
           case StateOperation::kResolveLaunch: {
             const pushy::state::LaunchDecision decision =
                 pushy::state::ResolveLaunchState(

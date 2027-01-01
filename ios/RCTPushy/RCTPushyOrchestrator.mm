@@ -770,6 +770,7 @@ static BOOL PushyLoadRunnableConfig(NSString **json, NSDictionary **rejection) {
     put("currentVersion", currentVersion);
     put("uuid", PushyReadString(PushyDefaults(), keyUuid));
     put("rolledBackVersion", launchRolledBackVersion);
+    put("refusedVersions", PushyReadString(PushyDefaults(), keyRefusedVersions));
     put("buildTime", [RCTPushy buildTime]);
     put("os", [NSString stringWithFormat:@"%@ %@", PushyOsName, PushyOsVersion()]);
     // Cache-only while a crash is being held (§11.3 budget) or the launch is

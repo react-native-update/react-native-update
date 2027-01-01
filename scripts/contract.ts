@@ -100,6 +100,13 @@ export const errorCodes: ErrorCode[] = [
     value: 'APK_INSTALL_FAILED',
     doc: 'PackageInstaller could not create, write, commit, or continue an APK session.',
   },
+  {
+    name: 'IncompatibleBundle',
+    value: 'INCOMPATIBLE_BUNDLE',
+    doc:
+      "The downloaded bundle's Hermes bytecode version is not the one the binary's\n" +
+      'own bundle has, so it was not activated.',
+  },
 ];
 
 export type Host = 'java' | 'arkts';
@@ -210,6 +217,7 @@ export const stateOperations: { name: string; value: number; hosts: Host[] }[] =
   { name: 'ClearFirstTime', value: 4, hosts: [] },
   { name: 'ClearRollbackMark', value: 5, hosts: ['java', 'arkts'] },
   { name: 'ResolveLaunch', value: 6, hosts: ['java', 'arkts'] },
+  { name: 'DropIncompatible', value: 7, hosts: ['java', 'arkts'] },
 ];
 
 // cpp/patch_core/archive_patch_core.h ArchivePatchType; also the hosts' task
@@ -260,6 +268,10 @@ export const jniFunctions: Record<string, string> = {
   'NativeCore.getSupportedDiffVersion': 'SupportedDiffVersion',
   'UpdateContext.syncStateWithBinaryVersion': 'SyncStateWithBinaryVersion',
   'UpdateContext.runStateCore': 'RunStateCore',
+  'BytecodeCheck.versionOf': 'BytecodeVersionOf',
+  'BytecodeCheck.mismatch': 'BytecodeMismatch',
+  'BytecodeCheck.addRefused': 'BytecodeAddRefused',
+  'BytecodeCheck.markReported': 'BytecodeMarkReported',
   'DownloadTask.applyArchiveDelta': 'ApplyArchiveDelta',
   'DownloadTask.cleanupOldEntries': 'CleanupOldEntries',
   'FlowBridge.prepareRound': 'FlowPrepareRound',
@@ -292,6 +304,10 @@ export const napiFunctions: Record<string, string> = {
   cleanupOldEntries: 'CleanupOldEntries',
   sha256HexFileAsync: 'Sha256HexFileAsync',
   sha256HexRawFdAsync: 'Sha256HexRawFdAsync',
+  bytecodeVersionOfRawFd: 'BytecodeVersionOfRawFd',
+  bytecodeMismatch: 'BytecodeMismatch',
+  addRefusedVersion: 'AddRefusedVersion',
+  markRefusedReported: 'MarkRefusedReported',
   isInstallComplete: 'InstallRecordIsComplete',
   recordedBundleSha256: 'InstallRecordBundleSha256',
   sealInstallRecord: 'SealInstallRecord',
@@ -553,6 +569,22 @@ export const storedItems: StoredItem[] = [
       '"<binary identity>|<sha256>" of the embedded bundle: keyed by the binary,\n' +
       'so it invalidates itself on upgrade.',
     clearedOn: [],
+  },
+  {
+    name: 'BytecodeVersionCache',
+    key: 'bytecodeVersionCache',
+    doc:
+      '"<binary identity>|<version>": the Hermes bytecode version of the embedded\n' +
+      'bundle, kept like the bundle hash cache. Never stored when unknown.',
+    clearedOn: [],
+  },
+  {
+    name: 'RefusedVersions',
+    key: 'refusedVersions',
+    doc:
+      'The downloaded versions this binary cannot run (cpp/patch_core/\n' +
+      'bytecode_check.h): treated as no update, reported once by JS.',
+    clearedOn: ['reset', 'binaryUpgrade'],
   },
 ];
 

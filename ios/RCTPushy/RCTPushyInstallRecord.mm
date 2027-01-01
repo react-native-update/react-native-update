@@ -87,6 +87,18 @@ PUSHY_HIDDEN NSError *PushyVerifyActivation(NSString *hash, PushyVerifiedActivat
         return PushyErrorWithCode(pushy::error_codes::kSwitchVersionFailed,
                                   PushyFromStdString(status.message));
     }
+    __block std::string detail;
+    PushyWithStateLock(^{
+        detail = PushyIncompatibility(hashStd);
+        if (!detail.empty()) {
+            PushyRefuseVersionLocked(PushyDefaults(), hashStd, detail);
+        }
+    });
+    if (!detail.empty()) {
+        return PushyErrorWithCode(pushy::error_codes::kIncompatibleBundle,
+            [NSString stringWithFormat:@"Bundle version %@ cannot run on this binary: %@",
+                hash, PushyFromStdString(detail)]);
+    }
     if (out != NULL) {
         *out = verified;
     }

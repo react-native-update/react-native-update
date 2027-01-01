@@ -590,6 +590,7 @@ final class SyncCoordinator {
         // seconds later, would lose the guard and could forceBoot the version
         // that this very launch just rolled back.
         env.put("rolledBackVersion", launchRolledBackVersion);
+        env.put("refusedVersions", context.getKv(StoreSchema.KEY_REFUSED_VERSIONS));
         env.put("buildTime", context.getBuildTime());
         // React Native's Platform.Version is the Android SDK integer; use the
         // same value so this request can be fingerprinted against the JS one.

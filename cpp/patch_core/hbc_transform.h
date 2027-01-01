@@ -43,6 +43,12 @@ struct HbcLayoutDesc {
   uint32_t sectionCount;
 };
 
+// 读出字节码版本所需的文件头字节数:magic(8) + version(4)。
+constexpr size_t kVersionedHeaderSize = 12;
+
+// 文件头里的 HBC 字节码版本;不是 Hermes 字节码或字节不足时为 0。
+uint32_t BytecodeVersion(const uint8_t* data, size_t size);
+
 // 对 data 原地执行变换(inverse=false)或逆变换(inverse=true)。
 // 返回 false 表示 data 不是该描述表下结构合法的 HBC(或描述表本身非法),
 // 此时 data 未被修改。

@@ -4,6 +4,7 @@
 #import "RCTPushyInternal.h"
 
 #include <exception>
+#include "../../cpp/patch_core/bytecode_check.h"
 #include "../../cpp/patch_core/digest.h"
 #include "../../cpp/patch_core/native_texts.h"
 #include "../../cpp/patch_core/stored_items.h"
@@ -60,21 +61,27 @@ PUSHY_HIDDEN NSString *const keyNativeConfig = @"nativeConfig";
 // "<binary identity>|<sha256>" of the embedded bundle: keyed by the binary,
 // so it invalidates itself on upgrade.
 PUSHY_HIDDEN NSString *const keyBundleHashCache = @"bundleHashCache";
+// "<binary identity>|<version>": the Hermes bytecode version of the embedded
+// bundle, kept like the bundle hash cache. Never stored when unknown.
+PUSHY_HIDDEN NSString *const keyBytecodeVersionCache = @"bytecodeVersionCache";
+// The downloaded versions this binary cannot run (cpp/patch_core/
+// bytecode_check.h): treated as no update, reported once by JS.
+PUSHY_HIDDEN NSString *const keyRefusedVersions = @"refusedVersions";
 // </generated:store-schema>
 
 // <generated:lifecycle> (scripts/contract.ts; bun scripts/generate-contract.ts)
 // What a reset to the packaged bundle and a binary upgrade delete from the
 // state store besides the state fields (scripts/contract.ts storedItems;
 // the cache store is cleared on both, every other item survives both: the
-// uuid, the native config, the round breadcrumb, the bundle hash cache).
+// uuid, the native config, the round breadcrumb, the embedded-bundle caches).
 PUSHY_HIDDEN NSArray<NSString *> *PushyKeysClearedOnReset(void) {
-    return @[keyFirstLoadMarker, keyBinaryUpgradedMarker];
+    return @[keyFirstLoadMarker, keyBinaryUpgradedMarker, keyRefusedVersions];
 }
 PUSHY_HIDDEN NSArray<NSString *> *PushyKeyPrefixesClearedOnReset(void) {
     return @[keyHashInfo];
 }
 PUSHY_HIDDEN NSArray<NSString *> *PushyKeysClearedOnUpgrade(void) {
-    return @[keyFirstLoadMarker];
+    return @[keyFirstLoadMarker, keyRefusedVersions];
 }
 PUSHY_HIDDEN NSArray<NSString *> *PushyKeyPrefixesClearedOnUpgrade(void) {
     return @[keyHashInfo];
@@ -420,6 +427,14 @@ PUSHY_HIDDEN void PushySwitchVersionLocked(NSString *hash) {
     ignoreRollback = false;
 }
 
+// Identifies the embedded bundle: what the values cached about it start with.
+static NSString *PushyEmbeddedBundleCachePrefix(NSDictionary *attributes) {
+    return [NSString stringWithFormat:@"%@|%llu|%.0f|",
+        [RCTPushy packageVersion],
+        attributes.fileSize,
+        [attributes.fileModificationDate timeIntervalSince1970]];
+}
+
 static NSString *PushyCachedBundleHash(NSUserDefaults *defaults, NSString *cachedPrefix) {
     NSString *cached = PushyReadString(defaults, keyBundleHashCache);
     if ([cached hasPrefix:cachedPrefix]) {
@@ -444,13 +459,8 @@ PUSHY_HIDDEN NSString *PushyBundleHashSync(BOOL computeIfMissing) {
     if (attributes == nil) {
         return @"";
     }
-    NSString *cacheKey = [NSString stringWithFormat:@"%@|%llu|%.0f",
-        [RCTPushy packageVersion],
-        attributes.fileSize,
-        [attributes.fileModificationDate timeIntervalSince1970]];
-
     NSUserDefaults *defaults = PushyDefaults();
-    NSString *cachedPrefix = [cacheKey stringByAppendingString:@"|"];
+    NSString *cachedPrefix = PushyEmbeddedBundleCachePrefix(attributes);
     NSString *cached = PushyCachedBundleHash(defaults, cachedPrefix);
     if (cached != nil) {
         return cached;
@@ -481,4 +491,64 @@ PUSHY_HIDDEN NSString *PushyBundleHashSync(BOOL computeIfMissing) {
     } @finally {
         [lock unlock];
     }
+}
+
+// The embedded bundle's Hermes bytecode version, cached like its hash; 0 when
+// unknown (debug build, custom bundle name, not Hermes bytecode).
+static uint32_t PushyEmbeddedBytecodeVersion(void) {
+#if DEBUG
+    return 0;
+#else
+    NSString *path = [[RCTPushy binaryBundleURL] path];
+    NSDictionary *attributes = path == nil ? nil
+        : [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+    if (attributes == nil) {
+        return 0;
+    }
+    NSUserDefaults *defaults = PushyDefaults();
+    NSString *cachedPrefix = PushyEmbeddedBundleCachePrefix(attributes);
+    NSString *cached = PushyReadString(defaults, keyBytecodeVersionCache);
+    if ([cached hasPrefix:cachedPrefix]) {
+        return (uint32_t)[[cached substringFromIndex:cachedPrefix.length] longLongValue];
+    }
+    uint32_t version = pushy::bytecode::VersionOfFile(PushyToStdString(path));
+    if (version != 0) {
+        PushyWriteString(defaults, keyBytecodeVersionCache,
+                         [cachedPrefix stringByAppendingFormat:@"%u", version]);
+    }
+    return version;
+#endif
+}
+
+PUSHY_HIDDEN std::string PushyIncompatibility(const std::string &hash) {
+    std::string detail;
+    @try {
+        NSString *version = PushyFromStdString(hash);
+        if (PushyIsSafePathComponent(version)) {
+            detail = pushy::bytecode::Mismatch(
+                PushyToStdString([PushyVersionDir(version)
+                    stringByAppendingPathComponent:BUNDLE_FILE_NAME]),
+                PushyEmbeddedBytecodeVersion());
+        }
+    } @catch (...) {
+        RCTLogWarn(@"RCTPushy -- cannot check the bytecode version: %@",
+                   PushyCaughtReason(@"unknown"));
+        detail.clear();
+    }
+    return detail;
+}
+
+PUSHY_HIDDEN pushy::state::State PushyRefuseVersionLocked(NSUserDefaults *defaults,
+                                                          const std::string &hash,
+                                                          const std::string &detail) {
+    NSString *version = PushyFromStdString(hash);
+    RCTLogWarn(@"RCTPushy -- version %@ cannot run on this binary: %@",
+               version, PushyFromStdString(detail));
+    pushy::state::State state =
+        pushy::state::DropIncompatible(PushyStateFromDefaults(defaults), hash);
+    PushyApplyStateToDefaults(defaults, state);
+    PushyWriteString(defaults, keyRefusedVersions, PushyFromStdString(pushy::bytecode::AddRefused(
+        PushyToStdString(PushyReadString(defaults, keyRefusedVersions)), hash, detail)));
+    [RCTPushyInstaller removeRefusedVersion:version];
+    return state;
 }

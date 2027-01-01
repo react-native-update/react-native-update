@@ -5,7 +5,13 @@ import { Downloader } from './clientDownload';
 import { NativeConfigSync } from './clientNativeConfig';
 import { Reporter, type ReportEvent } from './clientReporter';
 import { createProcessState } from './clientState';
-import { cInfo, isRolledBack, packageVersion, rolledBackVersion } from './core';
+import {
+  cInfo,
+  isRolledBack,
+  packageVersion,
+  rolledBackVersion,
+  unreportedRefusals,
+} from './core';
 import { UpdateError } from './error';
 import i18n from './i18n';
 import type { ClientOptions, UpdateServerConfig } from './type';
@@ -142,6 +148,13 @@ export class Pushy {
         data: {
           rolledBackVersion,
         },
+      });
+    }
+    for (const [newVersion, message] of unreportedRefusals) {
+      this.report({
+        type: 'incompatibleBundle',
+        message,
+        data: { newVersion },
       });
     }
     activeClient = this;

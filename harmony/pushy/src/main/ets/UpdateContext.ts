@@ -16,12 +16,14 @@ import { recordJsRound, scheduleNativeSync } from './SyncCoordinator';
 import {
   CACHE_STORE,
   KEY_BUNDLE_HASH_CACHE,
+  KEY_BYTECODE_VERSION_CACHE,
   KEY_CHECK_CACHE,
   KEY_CURRENT_VERSION,
   KEY_FIRST_LOAD_MARKER,
   KEY_HASH_INFO,
   KEY_LAST_VERSION,
   KEY_NATIVE_CONFIG,
+  KEY_REFUSED_VERSIONS,
   KEY_UUID,
   MigrationStore,
   migrateStore,
@@ -34,6 +36,7 @@ import {
 } from './StoreSchema';
 import NativePatchCore, {
   STATE_OP_CLEAR_ROLLBACK_MARK,
+  STATE_OP_DROP_INCOMPATIBLE,
   STATE_OP_MARK_SUCCESS,
   STATE_OP_RESOLVE_LAUNCH,
   STATE_OP_ROLLBACK,
@@ -41,9 +44,10 @@ import NativePatchCore, {
   StateCoreResult,
 } from './NativePatchCore';
 import { assertSafePathComponent } from './PathUtils';
-import { withRawFd } from './SaveFile';
+import { withRawFd, withRawFdSync } from './SaveFile';
 import {
   createPushyError,
+  ERROR_INCOMPATIBLE_BUNDLE,
   ERROR_SWITCH_VERSION_FAILED,
   getErrorMessage,
   toPushyError,
@@ -79,13 +83,13 @@ interface ClearedKeys {
 // What a reset to the packaged bundle and a binary upgrade delete from the
 // state store besides the state fields (scripts/contract.ts storedItems;
 // the cache store is cleared on both, every other item survives both: the
-// uuid, the native config, the round breadcrumb, the bundle hash cache).
+// uuid, the native config, the round breadcrumb, the embedded-bundle caches).
 const RESET_CLEARED: ClearedKeys = {
-  keys: [KEY_FIRST_LOAD_MARKER],
+  keys: [KEY_FIRST_LOAD_MARKER, KEY_REFUSED_VERSIONS],
   prefixes: [KEY_HASH_INFO],
 };
 const UPGRADE_CLEARED: ClearedKeys = {
-  keys: [KEY_FIRST_LOAD_MARKER],
+  keys: [KEY_FIRST_LOAD_MARKER, KEY_REFUSED_VERSIONS],
   prefixes: [KEY_HASH_INFO],
 };
 // </generated:lifecycle>
@@ -910,6 +914,170 @@ export class UpdateContext {
       this.readString(KEY_CURRENT_VERSION) === safeHash ||
         this.readString(KEY_LAST_VERSION) === safeHash,
     );
+    const detail = this.incompatibility(
+      safeHash,
+      await this.embeddedBytecodeVersion(),
+    );
+    if (detail) {
+      this.refuseVersion(safeHash, detail);
+      throw createPushyError(
+        ERROR_INCOMPATIBLE_BUNDLE,
+        `Bundle version ${safeHash} cannot run on this binary: ${detail}`,
+      );
+    }
+  }
+
+  private bytecodeVersionCachePrefix(): string {
+    return `${this.getPackageVersion()}|${this.getBundleModifiedTime()}|`;
+  }
+
+  /** 缓存的内嵌 bundle 字节码版本;没有(或 debug 下恒为未知)时见返回值。 */
+  private cachedBytecodeVersion(cachePrefix: string): number | undefined {
+    if (UpdateContext.DEBUG) {
+      return 0;
+    }
+    const cached = this.readString(KEY_BYTECODE_VERSION_CACHE);
+    return cached.startsWith(cachePrefix)
+      ? Number(cached.slice(cachePrefix.length)) || undefined
+      : undefined;
+  }
+
+  private cacheBytecodeVersion(cachePrefix: string, version: number): number {
+    if (version > 0) {
+      this.preferences.putSync(
+        KEY_BYTECODE_VERSION_CACHE,
+        `${cachePrefix}${version}`,
+      );
+      this.flushInBackground('cache bytecode version');
+    }
+    return version;
+  }
+
+  /**
+   * 内嵌 bundle 的 Hermes 字节码版本,与它的摘要一样按二进制缓存;未知(debug、
+   * 自定义 bundle 名、不是 Hermes 字节码、读取失败)为 0,即不做任何拦截。
+   */
+  private async embeddedBytecodeVersion(): Promise<number> {
+    try {
+      const cachePrefix = this.bytecodeVersionCachePrefix();
+      const cached = this.cachedBytecodeVersion(cachePrefix);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const version = await withRawFd(
+        this.context.resourceManager,
+        HARMONY_BUNDLE_FILE_NAME,
+        async descriptor =>
+          NativePatchCore.bytecodeVersionOfRawFd(
+            descriptor.fd,
+            descriptor.offset,
+            descriptor.length,
+          ),
+      );
+      return this.cacheBytecodeVersion(cachePrefix, version);
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  /** embeddedBytecodeVersion 的同步版本(启动路径);descriptor 被占用时为 0。 */
+  private embeddedBytecodeVersionSync(): number {
+    try {
+      const cachePrefix = this.bytecodeVersionCachePrefix();
+      const cached = this.cachedBytecodeVersion(cachePrefix);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const version = withRawFdSync(
+        this.context.resourceManager,
+        HARMONY_BUNDLE_FILE_NAME,
+        descriptor =>
+          NativePatchCore.bytecodeVersionOfRawFd(
+            descriptor.fd,
+            descriptor.offset,
+            descriptor.length,
+          ),
+      );
+      return this.cacheBytecodeVersion(cachePrefix, version ?? 0);
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  /** 本二进制无法运行该版本的原因("hbc 96 != 99");可运行或未知时为 ''。 */
+  private incompatibility(hash: string, embeddedVersion: number): string {
+    try {
+      return NativePatchCore.bytecodeMismatch(
+        this.getBundlePath(assertSafePathComponent(hash)),
+        embeddedVersion,
+      );
+    } catch (e) {
+      logger.warn(TAG, `cannot check the bytecode version of ${hash}: ${getErrorMessage(e)}`);
+      return '';
+    }
+  }
+
+  /** 记下本二进制无法运行的版本:不再启动、不再提供,并排队删除其目录。 */
+  private refuseVersion(hash: string, detail: string): void {
+    logger.error(TAG, `Version ${hash} cannot run on this binary: ${detail}`);
+    this.runStateOperation(STATE_OP_DROP_INCOMPATIBLE, hash);
+    this.preferences.putSync(
+      KEY_REFUSED_VERSIONS,
+      NativePatchCore.addRefusedVersion(
+        this.readString(KEY_REFUSED_VERSIONS),
+        hash,
+        detail,
+      ),
+    );
+    this.flushInBackground('refuse version');
+    this.enqueueCleanupTask(async () => {
+      const state = this.getStateSnapshot();
+      const versionDir = `${this.rootDir}/${hash}`;
+      if (
+        hash !== state.currentVersion &&
+        hash !== state.lastVersion &&
+        hash !== UpdateContext.launchVersion &&
+        fileIo.accessSync(versionDir)
+      ) {
+        await fileIo.rmdir(versionDir);
+      }
+    }).catch((error: Object) => {
+      logger.error(TAG, `cannot remove refused version ${hash}: ${getErrorMessage(error)}`);
+    });
+  }
+
+  /**
+   * 启动解析的第一步:在消费首启标记、选择回滚目标之前,把本二进制无法运行的
+   * 版本移出状态(不算回滚)。回滚会回到 last,所以也检查它。
+   */
+  private dropIncompatibleVersions(): void {
+    const state = this.getStateSnapshot();
+    if (!state.currentVersion) {
+      return;
+    }
+    const embeddedVersion = this.embeddedBytecodeVersionSync();
+    for (const hash of [state.currentVersion, state.lastVersion]) {
+      const detail = hash ? this.incompatibility(hash, embeddedVersion) : '';
+      if (hash && detail) {
+        this.refuseVersion(hash, detail);
+      }
+    }
+  }
+
+  /**
+   * getConstants 上报的拒绝记录 {"<hash>": 详情}:详情只在第一次给出,JS 据此
+   * 每个版本只上报一次。
+   */
+  public consumeRefusedVersions(): string {
+    const refused = this.readString(KEY_REFUSED_VERSIONS);
+    if (refused) {
+      const reported = NativePatchCore.markRefusedReported(refused);
+      if (reported !== refused) {
+        this.preferences.putSync(KEY_REFUSED_VERSIONS, reported);
+        this.flushInBackground('mark refused versions reported');
+      }
+    }
+    return refused;
   }
 
   /** 内存里切换状态(不落盘);调用方负责 flush。 */
@@ -957,6 +1125,7 @@ export class UpdateContext {
     this.trace('getBundleUrl:enter');
     let syncRolledBackVersion = '';
     try {
+      this.dropIncompatibleVersions();
       const stateBeforeLaunch = this.getStateSnapshot();
       const launchState = NativePatchCore.runStateCore(
         STATE_OP_RESOLVE_LAUNCH,

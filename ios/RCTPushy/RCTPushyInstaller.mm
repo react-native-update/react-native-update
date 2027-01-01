@@ -781,6 +781,22 @@ static BOOL PushyEnsureDirectoryExists(NSString *path) {
     return YES;
 }
 
++ (void)removeRefusedVersion:(NSString *)hash
+{
+    dispatch_async(PushyFileQueue(), ^{ PushyGuard(@"refused version", ^{
+        __block BOOL inUse = NO;
+        PushyWithStateLock(^{
+            pushy::state::State state = PushyStateFromDefaults(PushyDefaults());
+            const std::string version = PushyToStdString(hash);
+            inUse = state.current_version == version || state.last_version == version ||
+                [pushyLaunchVersion isEqualToString:hash];
+        });
+        if (!inUse) {
+            [[NSFileManager defaultManager] removeItemAtPath:PushyVersionDir(hash) error:nil];
+        }
+    }); });
+}
+
 + (void)clearInvalidFiles
 {
     dispatch_async(PushyFileQueue(), ^{ PushyGuard(@"cleanup", ^{

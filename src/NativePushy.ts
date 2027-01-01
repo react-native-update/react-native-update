@@ -7,6 +7,13 @@ export interface Spec extends TurboModule {
     currentVersion: string;
     isFirstTime: boolean;
     rolledBackVersion: string;
+    /**
+     * JSON object {"<hash>": detail} of the downloaded versions this binary
+     * cannot run (cpp/patch_core/bytecode_check.h); the detail is non-empty
+     * only the first time a refusal is handed to JS. '' when there are none,
+     * absent on older native modules.
+     */
+    refusedVersions?: string;
     buildTime: string;
     uuid: string;
     isUsingBundleUrl: boolean;

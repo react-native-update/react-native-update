@@ -9,6 +9,7 @@ import {
   currentVersion,
   getBundleHash,
   nativeMethod,
+  refusedVersions,
   supportedDiffVersion,
 } from './core';
 import { executeEndpointFallback } from './endpoint';
@@ -283,6 +284,7 @@ export class Checker {
             packageVersion: this.host.getEffectivePackageVersion(),
             currentVersion,
             uuid: cInfo.uuid,
+            refusedVersions: [...refusedVersions],
           },
           log
         )

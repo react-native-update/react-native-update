@@ -95,6 +95,18 @@ static NSString *PushyReadBuildTime(void) {
             }
 
             if (!state.current_version.empty()) {
+                // The versions this binary cannot run are out of the state
+                // before a first load is consumed or a rollback picks one.
+                const std::string installed[] = {state.current_version, state.last_version};
+                for (const std::string &hash : installed) {
+                    const std::string detail = PushyIncompatibility(hash);
+                    if (!detail.empty()) {
+                        state = PushyRefuseVersionLocked(defaults, hash, detail);
+                    }
+                }
+            }
+
+            if (!state.current_version.empty()) {
                 std::string const versionBeforeLaunch = state.current_version;
                 pushy::state::LaunchDecision decision = pushy::state::ResolveLaunchState(
                     state,

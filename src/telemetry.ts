@@ -3,14 +3,15 @@ import type { EventType } from './type';
 import { hostOf } from './updateFlowCore';
 
 // Server-side lifecycle event intake (POST {endpoint}/report/{appKey}); the
-// enum must stay in sync with the server's client_event_type. Only these five
+// enum must stay in sync with the server's client_event_type. Only these
 // aggregate types exist server-side — everything else stays local-only.
 export type ServerEventType =
   | 'download_success'
   | 'download_fail'
   | 'patch_fail'
   | 'rollback'
-  | 'mark_success';
+  | 'mark_success'
+  | 'incompatible_bundle';
 
 // Failure detail is stored server-side in a VARCHAR(512); stay under it.
 export const MAX_DETAIL_LENGTH = 500;
@@ -33,14 +34,19 @@ export const resolveServerEventType = (
     case 'errorSwitchVersion':
       // Activation failures are patch-health signals, but a throw from a
       // user hook (beforeReload) or a restart-mechanics failure is not —
-      // those must not poison the stats driving the rollback safety net.
-      return code === 'USER_HOOK_ERROR' || code === 'RESTART_FAILED'
+      // those must not poison the stats driving the rollback safety net. A
+      // refused bundle is reported as incompatibleBundle.
+      return code === 'USER_HOOK_ERROR' ||
+        code === 'RESTART_FAILED' ||
+        code === 'INCOMPATIBLE_BUNDLE'
         ? undefined
         : 'patch_fail';
     case 'markSuccess':
       return 'mark_success';
     case 'rollback':
       return 'rollback';
+    case 'incompatibleBundle':
+      return 'incompatible_bundle';
     case 'downloadFallback':
       // An incremental strategy failed but a later one rescued the download.
       // When the incremental patch itself failed to apply (e.g. pdiff

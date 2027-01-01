@@ -41,6 +41,17 @@ const std::vector<NativeClass>& NativeClasses() {
        {"2802fae2ba8a7c4001300efc", "723ed8d2a0c47a40233c08f7d7a7997b4f6809eefaceb49061003919e2c2b4b8d54440301aeeebaa909a4e5c2506fcd9f1ab6e40483a57f9d3a18b2675371214f4d0efab54020406ecb0cebc977044230bf3cdb7bbd4755a361ae0ccb5cc756d5e3600f481989c64565a1f16e4d682887952281545",
         reinterpret_cast<void*>(&pushy::jni_natives::RunStateCore)},
    }},
+  {"3919bbc3ab8a6b512c3e08f0c0b6df60452311edfbc8f780624b2d1de38c82a48e72573e0aeeebad879c77",  // BytecodeCheck
+   {
+       {"2c12e6c2a784666a24", "722cd69887",
+        reinterpret_cast<void*>(&pushy::jni_natives::BytecodeVersionOf)},
+       {"371ee7dcaf9f6b4d", "723bfed0b88a274923311bb6e5a7826444205fc8b7f7b294644e6305e7cda7f2a963463800ec93",
+        reinterpret_cast<void*>(&pushy::jni_natives::BytecodeMismatch)},
+       {"3b13f0e3ab8d7d56273b", "723bfed0b88a274923311bb6e5a7826444205fcdf4daae943d432d07e18c93a9887e5a3655c7c2a4949e3355371df78299937648503c43bcfea58d7f476c0c1cf4d0fba27a59210be5a4",
+        reinterpret_cast<void*>(&pushy::jni_natives::BytecodeAddRefused)},
+       {"3716e6da9c8e784a302b19fd", "723bfed0b88a274923311bb6e5a7826444205fa8d2d1b98373002008e8c4ef8e8e655d3f09b0",
+        reinterpret_cast<void*>(&pushy::jni_natives::BytecodeMarkReported)},
+   }},
   {"3919bbc3ab8a6b512c3e08f0c0b6df60452311edfbc8f780624b2d1de38c84b28d79583e0feffca49194",  // DownloadTask
    {
        {"3b07e4ddb7aa7a462a360afcf2b69c794b", "723ecffda48a7e446d331df7d1fca379582e0ae6a5e09ab9784e3a08a9cfa1b39d3867251ce2c6a2d9b376582012bfc1ab89630e6d2f0afcdca8d7454c22161cb5dbb59f69041b11f0f6d2becd5f5a2c1ce68badbf957f1a011bfec0a8843b51503602f081a7896b45100f0de4dabe8a317d6d3a32f8d6fa806a4d2a12edc1c9b381711e2304ecd0aeba8f36432314ecdea2cb42714b2132e0c0b9995446332816e38f",

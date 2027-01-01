@@ -10,6 +10,7 @@ import { PushyError, getErrorMessage } from './ErrorCodes';
 import {
   BOOLEAN_TRUE,
   KEY_NATIVE_CONFIG,
+  KEY_REFUSED_VERSIONS,
   KEY_ROUND_BREADCRUMB,
   KEY_UUID,
 } from './StoreSchema';
@@ -33,6 +34,7 @@ interface RoundEnv {
   currentVersion: string;
   uuid: string;
   rolledBackVersion: string;
+  refusedVersions: string;
   buildTime: string;
   os: string;
   bundleHash: string;
@@ -345,6 +347,7 @@ async function launchEnv(
     // getConstants consumes the persisted rollback marker during startup; use
     // the launch-path snapshot captured before that happens.
     rolledBackVersion: launchRolledBackVersion,
+    refusedVersions: context.getKv(KEY_REFUSED_VERSIONS),
     buildTime: context.getBuildTime(),
     // RNOH's Platform.Version is osFullName; use the same value so JS can
     // reuse the response cache produced by this native request.

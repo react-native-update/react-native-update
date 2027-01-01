@@ -7,6 +7,7 @@ export const STATE_OP_ROLLBACK = 3;
 // 4 (ClearFirstTime) has no caller on this side.
 export const STATE_OP_CLEAR_ROLLBACK_MARK = 5;
 export const STATE_OP_RESOLVE_LAUNCH = 6;
+export const STATE_OP_DROP_INCOMPATIBLE = 7;
 // </generated:state-operations>
 
 // <generated:archive-patch-types> (scripts/contract.ts; bun scripts/generate-contract.ts)
@@ -100,6 +101,15 @@ interface NativePatchCoreBindings {
   // pread 流式计算(内嵌 bundle 走 resourceManager.getRawFd)。fd 由调用方
   // 持有,promise 落定前不得关闭;读失败/提前 EOF 时 reject。
   sha256HexRawFdAsync(fd: number, offset: number, length: number): Promise<string>;
+  // 字节码版本检查(cpp/patch_core/bytecode_check.h,与 Android/iOS 共用)。
+  /** rawfile 区间开头的 Hermes 字节码版本(只读 12 字节);未知为 0 */
+  bytecodeVersionOfRawFd(fd: number, offset: number, length: number): number;
+  /** bundle 与内嵌 bundle 的版本都已知且不同时为 "hbc 96 != 99",否则为空串 */
+  bytecodeMismatch(bundlePath: string, embeddedVersion: number): string;
+  /** 把 hash 加入拒绝记录(KEY_REFUSED_VERSIONS 的文本) */
+  addRefusedVersion(refused: string, hash: string, detail: string): string;
+  /** 详情已交给 JS 上报后的拒绝记录 */
+  markRefusedReported(refused: string): string;
   // 完成记录(cpp/patch_core/install_record.h,与 Android/iOS 共用)。
   /** 存在性判定(启动/去重路径,不算摘要):bundle 在盘上且记录指向本版本 */
   isInstallComplete(

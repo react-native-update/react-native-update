@@ -24,6 +24,7 @@ final class ErrorCodes {
     static final String UNSUPPORTED_PLATFORM = "UNSUPPORTED_PLATFORM";
     static final String APK_INSTALL_PERMISSION_REQUIRED = "APK_INSTALL_PERMISSION_REQUIRED";
     static final String APK_INSTALL_FAILED = "APK_INSTALL_FAILED";
+    static final String INCOMPATIBLE_BUNDLE = "INCOMPATIBLE_BUNDLE";
     // </generated:error-codes>
 
     private ErrorCodes() {

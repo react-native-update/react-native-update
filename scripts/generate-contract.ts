@@ -906,7 +906,7 @@ const lifecycleDoc = [
   'What a reset to the packaged bundle and a binary upgrade delete from the',
   'state store besides the state fields (scripts/contract.ts storedItems;',
   'the cache store is cleared on both, every other item survives both: the',
-  'uuid, the native config, the round breadcrumb, the bundle hash cache).',
+  'uuid, the native config, the round breadcrumb, the embedded-bundle caches).',
 ];
 const events: [Lifecycle, string, string][] = [
   ['reset', 'Reset', 'RESET'],

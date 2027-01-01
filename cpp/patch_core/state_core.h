@@ -56,6 +56,12 @@ State Rollback(const State& state);
 // An existing mark (a rollback earlier in this launch) is kept.
 State ForgetPurgedVersions(const State& state);
 
+// `hash` cannot run on this binary (bytecode_check.h): it is no longer the
+// version to launch, nor the one a rollback returns to. When it was the
+// current one, the last version takes over with its first load already
+// settled. Not a rollback: no mark is left, an existing one is kept.
+State DropIncompatible(const State& state, const std::string& hash);
+
 bool ShouldRollbackForBrokenFirstLoad(const State& state);
 
 LaunchDecision ResolveLaunchState(

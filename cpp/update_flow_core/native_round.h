@@ -22,6 +22,8 @@
 //                      JS builds and JS can reuse the response cache
 //   uuid               missing -> ""
 //   rolledBackVersion  the launch-path rollback snapshot
+//   refusedVersions    the stored refused versions as they are (text, see
+//                      patch_core/bytecode_check.h); absent when none
 //   buildTime          passed through
 //   os                 "<platform> <Platform.Version>", as JS cInfo.os
 //   bundleHash         omitted from the request when empty

@@ -451,7 +451,16 @@ export interface UpdateIdentity {
   currentVersion?: string;
   /** Stable client uuid — the gray-release bucketing key. */
   uuid: string;
+  /** Versions this binary cannot run (cpp/patch_core/bytecode_check.h). */
+  refusedVersions?: readonly string[];
 }
+
+/** The version is already running, or this binary cannot run it. */
+const nothingToInstall = (hash: unknown, identity: UpdateIdentity): boolean =>
+  typeof hash === 'string' &&
+  hash.length > 0 &&
+  (hash === identity.currentVersion ||
+    !!identity.refusedVersions?.includes(hash));
 
 export function resolveCheckResult(
   rootInfo: CheckResult,
@@ -463,11 +472,7 @@ export function resolveCheckResult(
   if (rootResult.update && expVersion && typeof rollout === 'number') {
     if (isInRollout(rollout, identity.uuid)) {
       log(`${expVersion.name} in ${rollout}% rollout, continue`);
-      if (
-        typeof expVersion.hash === 'string' &&
-        expVersion.hash.length > 0 &&
-        expVersion.hash === identity.currentVersion
-      ) {
+      if (nothingToInstall(expVersion.hash, identity)) {
         return { upToDate: true };
       }
       const info: CheckResult = {
@@ -485,12 +490,7 @@ export function resolveCheckResult(
     }
     log(`${expVersion.name} not in ${rollout}% rollout, ignored`);
   }
-  if (
-    rootResult.update &&
-    typeof rootResult.hash === 'string' &&
-    rootResult.hash.length > 0 &&
-    rootResult.hash === identity.currentVersion
-  ) {
+  if (rootResult.update && nothingToInstall(rootResult.hash, identity)) {
     return { upToDate: true };
   }
   return rootResult;

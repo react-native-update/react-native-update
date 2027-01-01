@@ -70,6 +70,7 @@ public class UpdateContext {
     // 4 (ClearFirstTime) has no caller on this side.
     private static final int STATE_OP_CLEAR_ROLLBACK_MARK = 5;
     private static final int STATE_OP_RESOLVE_LAUNCH = 6;
+    private static final int STATE_OP_DROP_INCOMPATIBLE = 7;
     // </generated:state-operations>
     // Bumped by resetToPackagedBundle. The cold-start check runs for minutes
     // and may already hold a decision when the app resets to the packaged
@@ -333,6 +334,133 @@ public class UpdateContext {
         }
     }
 
+    /**
+     * The embedded bundle's Hermes bytecode version, cached like its hash; 0
+     * when unknown (debug build, custom bundle name, not Hermes bytecode).
+     */
+    private int embeddedBytecodeVersion() {
+        if (BuildConfig.DEBUG) {
+            return 0;
+        }
+        String cachePrefix = getPackageVersion() + "|" + getPackageLastUpdateTime() + "|";
+        String cached = StoreSchema.readString(sp, StoreSchema.KEY_BYTECODE_VERSION_CACHE);
+        if (cached != null && cached.startsWith(cachePrefix)) {
+            try {
+                return Integer.parseInt(cached.substring(cachePrefix.length()));
+            } catch (NumberFormatException e) {
+                // Read it again below.
+            }
+        }
+        int version;
+        try (InputStream in = context.getAssets().open("index.android.bundle")) {
+            version = BytecodeCheck.versionOf(in);
+        } catch (IOException e) {
+            return 0;
+        }
+        if (version != 0) {
+            sp.edit().putString(
+                StoreSchema.KEY_BYTECODE_VERSION_CACHE, cachePrefix + version).apply();
+        }
+        return version;
+    }
+
+    /**
+     * Why this binary cannot run the installed version ("hbc 96 != 99"); null
+     * when it can or nothing is known. Only file headers are read, and
+     * whatever goes wrong leaves the version alone.
+     */
+    @Nullable
+    private String incompatibility(@Nullable String hash) {
+        if (hash == null) {
+            return null;
+        }
+        try {
+            if (!UpdateFileUtils.isSafePathComponent(hash)) {
+                return null;
+            }
+            return BytecodeCheck.mismatch(
+                InstallRecord.bundleFile(new File(rootDir, hash)).getPath(),
+                embeddedBytecodeVersion());
+        } catch (Throwable e) {
+            Log.w(TAG, "Cannot check the bytecode version of " + hash, e);
+            return null;
+        }
+    }
+
+    /**
+     * Records that this binary cannot run the version, so it is neither
+     * launched nor offered again, and queues its removal. Caller holds
+     * commitLock. Returns the state without it.
+     */
+    private StateCoreResult refuseVersion(String hash, String detail) {
+        Log.e(TAG, "Version " + hash + " cannot run on this binary: " + detail);
+        StateCoreResult nextState = runStateOp(STATE_OP_DROP_INCOMPATIBLE, hash);
+        SharedPreferences.Editor editor = sp.edit();
+        applyState(editor, nextState);
+        editor.putString(StoreSchema.KEY_REFUSED_VERSIONS, BytecodeCheck.addRefused(
+            StoreSchema.readString(sp, StoreSchema.KEY_REFUSED_VERSIONS), hash, detail));
+        persistEditor(editor, "refuse version");
+        executor.execute(() -> removeRefusedVersion(hash));
+        return nextState;
+    }
+
+    /**
+     * Launch resolution's first step: the persisted versions this binary
+     * cannot run are out of the state before a first load is consumed or a
+     * rollback picks one. Caller holds commitLock.
+     */
+    private StateCoreResult dropIncompatibleVersions(StateCoreResult state) {
+        StateCoreResult kept = state;
+        // A rollback may return to the last version, so it is checked too.
+        for (String hash : new String[] {state.currentVersion, state.lastVersion}) {
+            String detail = incompatibility(hash);
+            if (detail != null) {
+                kept = refuseVersion(hash, detail);
+            }
+        }
+        return kept;
+    }
+
+    private void removeRefusedVersion(String hash) {
+        File trashed = new File(new File(rootDir, DownloadTask.TRASH_DIR_NAME), hash);
+        try {
+            UpdateFileUtils.removeDirectory(trashed);
+            // Only the rename runs under the version-files lock (see
+            // DownloadTask.doCleanUp).
+            runCleanupWithLatestState(keepNames -> {
+                File versionDir = new File(rootDir, hash);
+                if (!java.util.Arrays.asList(keepNames).contains(hash) && versionDir.exists()) {
+                    trashed.getParentFile().mkdirs();
+                    if (!versionDir.renameTo(trashed)) {
+                        Log.w(TAG, "Cannot remove refused version " + hash);
+                    }
+                }
+            });
+            UpdateFileUtils.removeDirectory(trashed);
+        } catch (Exception e) {
+            // Best effort: the regular cleanup removes what is left.
+            Log.w(TAG, "Cannot remove refused version " + hash, e);
+        }
+    }
+
+    /**
+     * The refused versions as getConstants reports them: {"<hash>": detail},
+     * the detail only the first time so that JS reports each once.
+     */
+    String consumeRefusedVersions() {
+        synchronized (commitLock) {
+            String refused = StoreSchema.readString(sp, StoreSchema.KEY_REFUSED_VERSIONS);
+            if (refused == null) {
+                return "";
+            }
+            String reported = BytecodeCheck.markReported(refused);
+            if (reported != null && !reported.equals(refused)) {
+                sp.edit().putString(StoreSchema.KEY_REFUSED_VERSIONS, reported).apply();
+            }
+            return refused;
+        }
+    }
+
     private void enqueue(DownloadTaskParams params) {
         executor.execute(new DownloadTask(context, params));
     }
@@ -512,6 +640,13 @@ public class UpdateContext {
             InstallRecord.verifyInstalled(new File(rootDir, hash), hash, grandfathered);
         } catch (IOException e) {
             throw new IllegalStateException(e.getMessage(), e);
+        }
+        String detail = incompatibility(hash);
+        if (detail != null) {
+            synchronized (commitLock) {
+                refuseVersion(hash, detail);
+            }
+            throw new IncompatibleBundleException(hash, detail);
         }
     }
 
@@ -717,7 +852,7 @@ public class UpdateContext {
             // (resolve, then possibly roll back missing bundles); see
             // commitLock.
             synchronized (commitLock) {
-                StateCoreResult currentState = getStateSnapshot();
+                StateCoreResult currentState = dropIncompatibleVersions(getStateSnapshot());
                 boolean deferFirstLoad = currentState.firstTime && !isProcessForeground();
                 StateCoreResult launchState = runStateCore(
                     STATE_OP_RESOLVE_LAUNCH,

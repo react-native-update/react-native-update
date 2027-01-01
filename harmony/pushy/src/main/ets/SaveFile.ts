@@ -53,6 +53,27 @@ export async function withRawFd<T>(
   }
 }
 
+/**
+ * withRawFd 的同步版本,供无法 await 的启动路径使用。job 同步执行完才返回,
+ * 不会与别的访问交错;同名 descriptor 正被异步占用时不打开(关闭会影响它),
+ * 返回 undefined。
+ */
+export function withRawFdSync<T>(
+  manager: resourceManager.ResourceManager,
+  name: string,
+  job: (descriptor: resourceManager.RawFileDescriptor) => T,
+): T | undefined {
+  if (rawFdChains.has(name)) {
+    return undefined;
+  }
+  const descriptor = manager.getRawFdSync(name);
+  try {
+    return job(descriptor);
+  } finally {
+    manager.closeRawFdSync(name);
+  }
+}
+
 /** 把 buffer 的前 length 字节完整写入 fd(处理短写)。 */
 export async function writeFully(
   fd: number,

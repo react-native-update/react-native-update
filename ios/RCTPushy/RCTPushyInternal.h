@@ -59,6 +59,8 @@ extern PUSHY_HIDDEN NSString *const keyRoundBreadcrumb;
 extern PUSHY_HIDDEN NSString *const keyUuid;
 extern PUSHY_HIDDEN NSString *const keyNativeConfig;
 extern PUSHY_HIDDEN NSString *const keyBundleHashCache;
+extern PUSHY_HIDDEN NSString *const keyBytecodeVersionCache;
+extern PUSHY_HIDDEN NSString *const keyRefusedVersions;
 // </generated:store-keys>
 extern PUSHY_HIDDEN NSString *const ERROR_OPTIONS;
 // Consumed by the first +bundleURL of a process; re-armed by a version switch.
@@ -122,6 +124,16 @@ PUSHY_HIDDEN void PushyApplyStateToDefaults(NSUserDefaults *defaults,
                                             const pushy::state::State &state);
 PUSHY_HIDDEN void PushySwitchVersionLocked(NSString *hash);
 PUSHY_HIDDEN NSString *PushyBundleHashSync(BOOL computeIfMissing);
+// Under the state lock: why this binary cannot run the installed version
+// ("hbc 96 != 99"); "" when it can or nothing is known
+// (cpp/patch_core/bytecode_check.h). Reads file headers only, never throws.
+PUSHY_HIDDEN std::string PushyIncompatibility(const std::string &hash);
+// Under the state lock: records that this binary cannot run the version, so
+// it is neither launched nor offered again, and queues its removal. Returns
+// the state without it.
+PUSHY_HIDDEN pushy::state::State PushyRefuseVersionLocked(NSUserDefaults *defaults,
+                                                          const std::string &hash,
+                                                          const std::string &detail);
 
 #pragma mark - RCTPushyInstallRecord.mm
 
@@ -179,6 +191,8 @@ PUSHY_HIDDEN NSString *PushyTakeTransfers(NSString *hash);
      callback:(void (^)(NSError *error))callback;
 + (BOOL)switchVersion:(NSString *)hash error:(NSError **)error;
 + (void)clearInvalidFiles;
+// Deletes a refused version's directory on the file queue unless it is in use.
++ (void)removeRefusedVersion:(NSString *)hash;
 @end
 
 #pragma mark - RCTPushy+Launch.mm

@@ -86,6 +86,7 @@ GLOBALS = [
     'keyLastVersion', 'keyFirstTime', 'keyFirstTimeOk', 'keyRolledBackVersion',
     'keyHashInfo', 'keyFirstLoadMarker', 'keyBinaryUpgradedMarker', 'keyCheckCache',
     'keyRoundBreadcrumb', 'keyUuid', 'keyNativeConfig', 'keyBundleHashCache',
+    'keyBytecodeVersionCache', 'keyRefusedVersions',
     'PushyBooleanTrue', 'PushyBooleanFalse', 'legacyKeyUuid', 'legacyKeyPrefix',
     'BUNDLE_FILE_NAME', 'ERROR_OPTIONS',
     'pushyStateLock', 'ignoreRollback', 'pushyIsUsingBundleUrl',
@@ -113,6 +114,9 @@ HELPERS = [
     # What switchVersion:error: needs around the shared record core
     # (cpp/patch_core/install_record.cpp, compiled from CORE_SOURCE).
     'PushyVersionDir', 'PushyStringIsBlank', 'PushyIsSafePathComponent',
+    # The bytecode version check (over cpp/patch_core/bytecode_check.cpp).
+    'PushyEmbeddedBundleCachePrefix', 'PushyEmbeddedBytecodeVersion', 'PushyIncompatibility',
+    'PushyRefuseVersionLocked',
     # The activation gate switchVersion:error: and the round commit share.
     'PushyIsCurrentOrLastLocked', 'PushyVerifyActivation',
     'PushyVerifiedActivationUnchangedLocked',
@@ -245,7 +249,7 @@ def generate(source_dir: Path, output: Path, mutation: str | None = None) -> Non
         'pushy.inc': [locate(sources, method, 'bundleURL'),
                       locate(sources, method, 'resolveLaunchBundleURL'),
                       locate(sources, exported_method, 'resetToPackagedBundle')],
-        'installer.inc': [switch_version],
+        'installer.inc': [switch_version, locate(sources, method, 'removeRefusedVersion')],
         # The launch wait helper precedes restorePurgedLaunch so the host's
         # dispatch seams apply to it as well.
         'orchestrator.inc': [locate(sources, function, 'PushyWaitSeconds'), restore, commit],

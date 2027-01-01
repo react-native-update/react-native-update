@@ -41,6 +41,14 @@ struct ResolvedSection {
 
 } // namespace
 
+uint32_t BytecodeVersion(const uint8_t* data, size_t size) {
+  if (size < kVersionedHeaderSize ||
+      std::memcmp(data, kHbcMagic, sizeof(kHbcMagic)) != 0) {
+    return 0;
+  }
+  return ReadU32(data + sizeof(kHbcMagic));
+}
+
 bool TransformHbcInPlace(
     uint8_t* data,
     size_t size,

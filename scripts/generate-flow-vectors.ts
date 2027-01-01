@@ -290,6 +290,16 @@ export const buildVectors = (): FlowVector[] => {
   );
   add('resolveCheckResult', { ...root }, identity);
   add('resolveCheckResult', { ...root, hash: 'current-hash' }, identity);
+  // versions this binary cannot run are not updates
+  const refusing = { ...identity, refusedVersions: ['other', 'root-hash'] };
+  add('resolveCheckResult', { ...root }, refusing);
+  add('resolveCheckResult', { ...root, hash: 'fixed-hash' }, refusing);
+  add('resolveCheckResult', { ...root, expVersion: gray(63) }, refusing);
+  add(
+    'resolveCheckResult',
+    { ...root, expVersion: gray(63, 'other') },
+    refusing
+  );
   add('resolveCheckResult', { upToDate: true }, identity);
   add('resolveCheckResult', { update: false, hash: 'x' }, identity);
   // rollout keyed by another packageVersion is ignored

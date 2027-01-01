@@ -6,8 +6,9 @@ import {
   isFirstTime,
   nativeMethod,
   PushyModule,
+  refusedVersions,
 } from './core';
-import { UpdateError } from './error';
+import { readErrorCode, UpdateError } from './error';
 import type { BeforeReloadContext } from './type';
 import { assertWeb, log } from './utils';
 
@@ -108,6 +109,18 @@ export class Activation {
     return true;
   };
 
+  /**
+   * A switch the native side refused because this binary cannot run the
+   * version deleted it too: not an update, nor a downloaded version, any more.
+   * Reported from the next launch's refusedVersions constant.
+   */
+  private forgetIfRefused = (e: unknown, hash: string) => {
+    if (readErrorCode(e).code === 'INCOMPATIBLE_BUNDLE') {
+      refusedVersions.add(hash);
+      this.state.shared.downloadedHash = undefined;
+    }
+  };
+
   runBeforeReload = async (context: BeforeReloadContext) => {
     const { beforeReload } = this.host.options;
     if (!beforeReload) {
@@ -203,6 +216,7 @@ export class Activation {
     } catch (e) {
       // Do not let a superseded rejection clear a newer switch.
       this.finishApplyingUpdate(applyingGeneration);
+      this.forgetIfRefused(e, hash);
       throw this.reporter.fail(
         e,
         'SWITCH_VERSION_FAILED',
@@ -237,6 +251,7 @@ export class Activation {
       try {
         return await PushyModule.setNeedUpdate({ hash });
       } catch (e) {
+        this.forgetIfRefused(e, hash);
         throw this.reporter.fail(
           e,
           'SWITCH_VERSION_FAILED',

@@ -303,6 +303,22 @@ Value BuildRequestBody(const Value& input) {
   return body;
 }
 
+// The version is already running, or this binary cannot run it.
+static bool NothingToInstall(const Value& hash, const Value& identity) {
+  if (!hash.IsString() || hash.AsString().empty()) {
+    return false;
+  }
+  if (Value::StrictEquals(hash, identity.Get("currentVersion"))) {
+    return true;
+  }
+  for (const Value& refused : identity.Get("refusedVersions").elements()) {
+    if (Value::StrictEquals(hash, refused)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 Value ResolveResult(const Value& rootInfo, const Value& identity) {
   Value rootResult = Value::Object();
   for (const auto& member : rootInfo.members()) {
@@ -311,7 +327,6 @@ Value ResolveResult(const Value& rootInfo, const Value& identity) {
     }
   }
   const Value& expVersion = rootInfo.Get("expVersion");
-  const Value& currentVersion = identity.Get("currentVersion");
   // expVersion?.config?.rollout?.[identity.packageVersion] — Get on a
   // non-object returns Undefined, mirroring optional chaining.
   const Value& rollout = expVersion.Get("config").Get("rollout").Get(
@@ -320,8 +335,7 @@ Value ResolveResult(const Value& rootInfo, const Value& identity) {
       rollout.IsNumber()) {
     if (IsInRollout(rollout.AsNumber(), identity.Get("uuid").AsString())) {
       const Value& expHash = expVersion.Get("hash");
-      if (expHash.IsString() && !expHash.AsString().empty() &&
-          Value::StrictEquals(expHash, currentVersion)) {
+      if (NothingToInstall(expHash, identity)) {
         Value upToDate = Value::Object();
         upToDate.Set("upToDate", Value::Bool(true));
         return upToDate;
@@ -341,10 +355,8 @@ Value ResolveResult(const Value& rootInfo, const Value& identity) {
       return info;
     }
   }
-  const Value& rootHash = rootResult.Get("hash");
-  if (rootResult.Get(FieldAvailable()).Truthy() && rootHash.IsString() &&
-      !rootHash.AsString().empty() &&
-      Value::StrictEquals(rootHash, currentVersion)) {
+  if (rootResult.Get(FieldAvailable()).Truthy() &&
+      NothingToInstall(rootResult.Get("hash"), identity)) {
     Value upToDate = Value::Object();
     upToDate.Set("upToDate", Value::Bool(true));
     return upToDate;

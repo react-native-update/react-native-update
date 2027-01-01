@@ -22,6 +22,7 @@ enum class StateOperation {
   kClearFirstTime = 4,
   kClearRollbackMark = 5,
   kResolveLaunch = 6,
+  kDropIncompatible = 7,
   // </generated:state-operations>
 };
 

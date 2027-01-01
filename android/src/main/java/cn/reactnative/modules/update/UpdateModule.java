@@ -64,6 +64,8 @@ public class UpdateModule extends NativePushySpec {
         constants.put("isFirstTime", markers.isFirstTime);
         constants.put("rolledBackVersion", markers.rolledBackVersion);
 
+        constants.put("refusedVersions", updateContext.consumeRefusedVersions());
+
         constants.put("uuid", updateContext.getKv(StoreSchema.KEY_UUID));
         int supportedDiffVersion = 0;
         try {

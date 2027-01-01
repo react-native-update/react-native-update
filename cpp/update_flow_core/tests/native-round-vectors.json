@@ -1680,6 +1680,49 @@
       }
     },
     {
+      "name": "a version this binary cannot run is no update",
+      "response": "{\"update\":true,\"hash\":\"bad\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"{\\\"k\\\":1}\",\"diff\":\"d.hdiff\",\"pdiff\":\"p.hdiff\",\"full\":\"f.ppk\",\"paths\":[\"cdn.x.com\",\"http://plain.x.com\"]}",
+      "config": "{\"appKey\":\"key\",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[],\"afterDownload\":\"none\",\"rnu\":\"10.0.0\",\"rn\":\"0.80.0\"}",
+      "env": {
+        "packageVersion": "1.0.0",
+        "currentVersion": "cur",
+        "uuid": "u-1",
+        "buildTime": "1700000000",
+        "os": "android 34",
+        "bundleHash": "bh",
+        "refusedVersions": "{\"bad\":\"\"}"
+      },
+      "request": "{\"r\":1}",
+      "ts": 1700000000,
+      "expected": {
+        "action": "none",
+        "reason": "noUpdate",
+        "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"bad\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"{\\\\\\\"k\\\\\\\":1}\\\",\\\"diff\\\":\\\"d.hdiff\\\",\\\"pdiff\\\":\\\"p.hdiff\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"cdn.x.com\\\",\\\"http://plain.x.com\\\"]}\",\"request\":\"{\\\"r\\\":1}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}"
+      }
+    },
+    {
+      "name": "malformed refused versions refuse nothing else",
+      "response": "{\"update\":true,\"hash\":\"bad\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"{\\\"k\\\":1}\",\"diff\":\"d.hdiff\",\"pdiff\":\"p.hdiff\",\"full\":\"f.ppk\",\"paths\":[\"cdn.x.com\",\"http://plain.x.com\"]}",
+      "config": "{\"appKey\":\"key\",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[],\"afterDownload\":\"none\",\"rnu\":\"10.0.0\",\"rn\":\"0.80.0\"}",
+      "env": {
+        "packageVersion": "1.0.0",
+        "currentVersion": "cur",
+        "uuid": "u-1",
+        "buildTime": "1700000000",
+        "os": "android 34",
+        "bundleHash": "bh",
+        "refusedVersions": "{\"bad\"",
+        "rolledBackVersion": "bad"
+      },
+      "request": "{\"r\":1}",
+      "ts": 1700000000,
+      "expected": {
+        "action": "none",
+        "reason": "rolledBack",
+        "cache": "{\"ts\":1700000000,\"body\":\"{\\\"update\\\":true,\\\"hash\\\":\\\"bad\\\",\\\"name\\\":\\\"v2\\\",\\\"description\\\":\\\"notes\\\",\\\"metaInfo\\\":\\\"{\\\\\\\"k\\\\\\\":1}\\\",\\\"diff\\\":\\\"d.hdiff\\\",\\\"pdiff\\\":\\\"p.hdiff\\\",\\\"full\\\":\\\"f.ppk\\\",\\\"paths\\\":[\\\"cdn.x.com\\\",\\\"http://plain.x.com\\\"]}\",\"request\":\"{\\\"r\\\":1}\",\"config\":\"{\\\"appKey\\\":\\\"key\\\",\\\"endpoints\\\":[\\\"https://a.example\\\"],\\\"queryUrls\\\":[],\\\"afterDownload\\\":\\\"none\\\",\\\"rnu\\\":\\\"10.0.0\\\",\\\"rn\\\":\\\"0.80.0\\\"}\"}"
+      }
+    },
+    {
       "name": "the running version is already current",
       "response": "{\"update\":true,\"hash\":\"cur\",\"name\":\"v2\",\"description\":\"notes\",\"metaInfo\":\"{\\\"k\\\":1}\",\"diff\":\"d.hdiff\",\"pdiff\":\"p.hdiff\",\"full\":\"f.ppk\",\"paths\":[\"cdn.x.com\",\"http://plain.x.com\"]}",
       "config": "{\"appKey\":\"key\",\"endpoints\":[\"https://a.example\"],\"queryUrls\":[],\"afterDownload\":\"none\",\"rnu\":\"10.0.0\",\"rn\":\"0.80.0\"}",

@@ -56,6 +56,9 @@ constexpr const char* kApkInstallPermissionRequired =
     "APK_INSTALL_PERMISSION_REQUIRED";
 // PackageInstaller could not create, write, commit, or continue an APK session.
 constexpr const char* kApkInstallFailed = "APK_INSTALL_FAILED";
+// The downloaded bundle's Hermes bytecode version is not the one the binary's
+// own bundle has, so it was not activated.
+constexpr const char* kIncompatibleBundle = "INCOMPATIBLE_BUNDLE";
 // </generated:error-codes>
 
 }  // namespace error_codes

@@ -85,6 +85,23 @@ State ForgetPurgedVersions(const State& state) {
   return next;
 }
 
+State DropIncompatible(const State& state, const std::string& hash) {
+  State next = state;
+  if (hash.empty()) {
+    return next;
+  }
+  if (next.last_version == hash) {
+    next.last_version.clear();
+  }
+  if (next.current_version == hash) {
+    next.current_version = next.last_version;
+    next.last_version.clear();
+    next.first_time = false;
+    next.first_time_ok = true;
+  }
+  return next;
+}
+
 bool ShouldRollbackForBrokenFirstLoad(const State& state) {
   return !state.first_time && !state.first_time_ok;
 }

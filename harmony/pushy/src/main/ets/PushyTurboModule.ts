@@ -176,6 +176,7 @@ export class PushyTurboModule extends UITurboModule {
     const currentBundleSha256 = this.context.currentBundleSha256(currentVersion);
     const isFirstTime = this.context.consumeFirstLoadMarker();
     const rolledBackVersion = this.context.rolledBackVersion();
+    const refusedVersions = this.context.consumeRefusedVersions();
     const uuid = this.context.getKv(KEY_UUID);
     const isUsingBundleUrl = this.context.getIsUsingBundleUrl();
 
@@ -193,6 +194,7 @@ export class PushyTurboModule extends UITurboModule {
       isUsingBundleUrl,
       isFirstTime,
       rolledBackVersion,
+      refusedVersions,
       uuid,
       supportedDiffVersion: NativePatchCore.getSupportedDiffVersion(),
       supportedSlowSwitchVersion: SUPPORTED_SLOW_SWITCH_VERSION,
