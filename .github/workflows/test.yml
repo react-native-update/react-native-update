@@ -75,8 +75,11 @@ jobs:
               - '.github/actions/e2e-common/**'
               - 'android/src/**'
               - 'android/build.gradle'
-              # Shared vectors SyncRoundReplayTest / StoreMigrationTest replay.
-              - 'cpp/*/tests/*-vectors.json'
+              # The JNI library the tests load, and the shared vectors
+              # SyncRoundReplayTest / StoreMigrationTest replay.
+              - 'cpp/**'
+              - 'android/jni/**'
+              - 'scripts/build-host-jni.sh'
               # Codegen inputs of the module's Java spec.
               - 'package.json'
               - 'src/NativePushy.ts'
@@ -165,8 +168,8 @@ jobs:
           FUZZ=1 ./scripts/test-patch-core.sh
 
   # Pure-JVM tests of the Android library (android/src/test): no emulator and
-  # no NDK. The library has no Gradle wrapper of its own, so the e2e app hosts
-  # the build.
+  # no NDK; the JNI library is built for the host. The library has no Gradle
+  # wrapper of its own, so the e2e app hosts the build.
   android-test:
     name: Android JVM Unit Tests
     needs: changes
@@ -176,6 +179,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
 
       - name: Setup Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -198,8 +203,13 @@ jobs:
         with:
           install-cli: 'false'
 
+      - name: Build the JNI library for the host
+        run: ./scripts/build-host-jni.sh
+
       - name: Run Tests
         working-directory: Example/e2etest/android
+        env:
+          PUSHY_HOST_JNI: ${{ github.workspace }}/.tmp/host-jni/librnpushy.so
         run: ./gradlew :react-native-update:testReleaseUnitTest
 
       - name: Upload test report

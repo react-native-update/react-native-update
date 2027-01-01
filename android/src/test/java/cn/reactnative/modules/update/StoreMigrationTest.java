@@ -32,6 +32,7 @@ public class StoreMigrationTest {
     static final class FakePrefs implements SharedPreferences {
         final Map<String, Object> values = new HashMap<>();
         boolean failCommit;
+        RuntimeException throwOnCommit;
         int commits;
 
         FakePrefs(Map<String, Object> initial) {
@@ -144,6 +145,9 @@ public class StoreMigrationTest {
             // fails, and removes apply before puts.
             @Override
             public boolean commit() {
+                if (throwOnCommit != null) {
+                    throw throwOnCommit;
+                }
                 apply();
                 commits++;
                 return !failCommit;

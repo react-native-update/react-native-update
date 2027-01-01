@@ -470,6 +470,12 @@ region(
   })
 );
 
+region(
+  'scripts/build-host-jni.sh',
+  'vendored-sources',
+  vendoredSources.map((path) => `cc $FLAGS -c "$ROOT_DIR/${path}"`)
+);
+
 // Harmony method table and the old-architecture spec, from src/NativePushy.ts.
 const spec = specMethods();
 const plumbing = new Set(['getConstants', 'addListener', 'removeListeners']);
