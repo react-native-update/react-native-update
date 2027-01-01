@@ -33,6 +33,7 @@ public class StoreMigrationTest {
         final Map<String, Object> values = new HashMap<>();
         boolean failCommit;
         RuntimeException throwOnCommit;
+        String unreadableKey;
         int commits;
 
         FakePrefs(Map<String, Object> initial) {
@@ -46,6 +47,9 @@ public class StoreMigrationTest {
 
         @Override
         public String getString(String key, String fallback) {
+            if (key.equals(unreadableKey)) {
+                throw new IllegalStateException("unreadable " + key);
+            }
             // ClassCastException like the platform for a non-string value.
             return values.containsKey(key) ? (String) values.get(key) : fallback;
         }

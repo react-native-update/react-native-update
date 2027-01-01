@@ -986,6 +986,21 @@ static void IncompatibleBundle(void) {
     PushyWithStateLock(^{ [testDefaults setObject:@"100" forKey:keyBuildTime]; });
     LaunchedVersion(&rolledBack);
     Expect(Value(keyRefusedVersions) == nil, "an upgrade forgets the refusals");
+
+    // Replaced by a binary whose cache key looks the same: the cached version
+    // would refuse every correct update.
+    InstallVersion(@"good", Bytecode(99));
+    NSString *stale = [PushyEmbeddedBundleCachePrefix([files
+        attributesOfItemAtPath:[RCTPushy binaryBundleURL].path error:nil])
+        stringByAppendingString:@"96"];
+    PushyWithStateLock(^{
+        [testDefaults setObject:stale forKey:keyBytecodeVersionCache];
+        [testDefaults setObject:@"100" forKey:keyBuildTime];
+    });
+    LaunchedVersion(&rolledBack);
+    Expect(Value(keyBytecodeVersionCache) == nil, "an upgrade drops the embedded version");
+    Expect([RCTPushyInstaller switchVersion:@"good" error:&error], "a correct update activates");
+    Expect([Value(keyBytecodeVersionCache) hasSuffix:@"|99"], "the new binary's is cached");
     drainFiles();
     Expect([files removeItemAtPath:root error:NULL], "remove fixture files");
 }

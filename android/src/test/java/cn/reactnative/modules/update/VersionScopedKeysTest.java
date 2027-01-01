@@ -20,13 +20,15 @@ public class VersionScopedKeysTest {
         "firstLoadMarked",
         "nativeCheckIncomplete",
         "refusedVersions",
+        "bytecodeVersionCache",
         null
     );
 
     // The round breadcrumb survives both: it only decides whether the next
     // launch resumes the round without the start delay. The response cache
     // lives in the cache store, which both events clear as a whole. A refused
-    // version stays refused until the binary changes.
+    // version stays refused, and the embedded bundle's bytecode version stays
+    // cached, until the binary changes.
     private static final HashSet<String> VERSION_KEYS = new HashSet<>(Arrays.asList(
         "hash_abc", "hash_def", "firstLoadMarked"));
 
@@ -39,6 +41,7 @@ public class VersionScopedKeysTest {
     public void upgradeDropsVersionKeysAndRefusalsAndKeepsInstallKeys() {
         HashSet<String> cleared = new HashSet<>(VERSION_KEYS);
         cleared.add("refusedVersions");
+        cleared.add("bytecodeVersionCache");
         assertEquals(cleared, new HashSet<>(VersionScopedKeys.clearedOnUpgrade(STORED)));
     }
 

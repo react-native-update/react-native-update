@@ -21,6 +21,8 @@ function lifecycleHarness(
     ['uuid', 'installation-id'],
     ['nativeConfig', '{"appKey":"k"}'],
     ['bundleHashCache', '1.0|1|sha'],
+    ['bytecodeVersionCache', '2.0|1|96'],
+    ['refusedVersions', '{"bad":""}'],
     ['nativeCheckIncomplete', '1'],
     ['firstLoadMarked', '1'],
     ['hash_a', '{"name":"a"}'],
@@ -90,7 +92,12 @@ describe('harmony stored-item lifecycle', () => {
         event === 'reset' ? h.RESET_CLEARED : h.UPGRADE_CLEARED,
         event
       );
-      expect([...h.values.keys()].sort()).toEqual([...survivors].sort());
+      // Facts about the binary: gone with it, not with the versions.
+      const binary =
+        event === 'reset' ? ['bytecodeVersionCache', 'refusedVersions'] : [];
+      expect([...h.values.keys()].sort()).toEqual(
+        [...survivors, ...binary].sort()
+      );
     });
   }
 
@@ -120,6 +127,8 @@ describe('harmony stored-item lifecycle', () => {
       expect(h.values.get('nativeConfig')).toBe(expected);
       expect(h.values.get('packageVersion')).toBe('2.0');
       expect(h.values.get('uuid')).toBe('installation-id');
+      // Its key can look the same under the new binary.
+      expect(h.values.has('bytecodeVersionCache')).toBe(false);
     });
   }
 

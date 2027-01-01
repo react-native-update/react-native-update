@@ -83,13 +83,13 @@ interface ClearedKeys {
 // What a reset to the packaged bundle and a binary upgrade delete from the
 // state store besides the state fields (scripts/contract.ts storedItems;
 // the cache store is cleared on both, every other item survives both: the
-// uuid, the native config, the round breadcrumb, the embedded-bundle caches).
+// uuid, the native config, the round breadcrumb, the bundle hash cache).
 const RESET_CLEARED: ClearedKeys = {
   keys: [KEY_FIRST_LOAD_MARKER],
   prefixes: [KEY_HASH_INFO],
 };
 const UPGRADE_CLEARED: ClearedKeys = {
-  keys: [KEY_FIRST_LOAD_MARKER, KEY_REFUSED_VERSIONS],
+  keys: [KEY_FIRST_LOAD_MARKER, KEY_BYTECODE_VERSION_CACHE, KEY_REFUSED_VERSIONS],
   prefixes: [KEY_HASH_INFO],
 };
 // </generated:lifecycle>

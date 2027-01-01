@@ -56,7 +56,9 @@ final class StoreSchema {
     static final String KEY_BUNDLE_HASH_CACHE = "bundleHashCache";
     // "<binary identity>|<version>": the Hermes bytecode version of the
     // embedded
-    // bundle, kept like the bundle hash cache. Never stored when unknown.
+    // bundle, kept like the bundle hash cache. Never stored when unknown. An
+    // upgrade drops it even when the identity looks the same: a stale one would
+    // refuse every correct update.
     static final String KEY_BYTECODE_VERSION_CACHE = "bytecodeVersionCache";
     // The downloaded versions this binary cannot run (cpp/patch_core/
     // bytecode_check.h): treated as no update, reported once by JS. A property

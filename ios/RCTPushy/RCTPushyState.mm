@@ -63,7 +63,9 @@ PUSHY_HIDDEN NSString *const keyNativeConfig = @"nativeConfig";
 // so it invalidates itself on upgrade.
 PUSHY_HIDDEN NSString *const keyBundleHashCache = @"bundleHashCache";
 // "<binary identity>|<version>": the Hermes bytecode version of the embedded
-// bundle, kept like the bundle hash cache. Never stored when unknown.
+// bundle, kept like the bundle hash cache. Never stored when unknown. An
+// upgrade drops it even when the identity looks the same: a stale one would
+// refuse every correct update.
 PUSHY_HIDDEN NSString *const keyBytecodeVersionCache = @"bytecodeVersionCache";
 // The downloaded versions this binary cannot run (cpp/patch_core/
 // bytecode_check.h): treated as no update, reported once by JS. A property
@@ -75,7 +77,7 @@ PUSHY_HIDDEN NSString *const keyRefusedVersions = @"refusedVersions";
 // What a reset to the packaged bundle and a binary upgrade delete from the
 // state store besides the state fields (scripts/contract.ts storedItems;
 // the cache store is cleared on both, every other item survives both: the
-// uuid, the native config, the round breadcrumb, the embedded-bundle caches).
+// uuid, the native config, the round breadcrumb, the bundle hash cache).
 PUSHY_HIDDEN NSArray<NSString *> *PushyKeysClearedOnReset(void) {
     return @[keyFirstLoadMarker, keyBinaryUpgradedMarker];
 }
@@ -83,7 +85,7 @@ PUSHY_HIDDEN NSArray<NSString *> *PushyKeyPrefixesClearedOnReset(void) {
     return @[keyHashInfo];
 }
 PUSHY_HIDDEN NSArray<NSString *> *PushyKeysClearedOnUpgrade(void) {
-    return @[keyFirstLoadMarker, keyRefusedVersions];
+    return @[keyFirstLoadMarker, keyBytecodeVersionCache, keyRefusedVersions];
 }
 PUSHY_HIDDEN NSArray<NSString *> *PushyKeyPrefixesClearedOnUpgrade(void) {
     return @[keyHashInfo];

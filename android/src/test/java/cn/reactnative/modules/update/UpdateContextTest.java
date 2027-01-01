@@ -13,14 +13,18 @@ import android.content.pm.PackageInfo;
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReadableMap;
 import com.facebook.react.bridge.ReadableType;
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -47,6 +51,9 @@ public class UpdateContextTest {
 
     private final Map<String, StoreMigrationTest.FakePrefs> stores = new HashMap<>();
     private StoreMigrationTest.FakePrefs state;
+    /** The embedded bundle; absent by default, as in a debug build. */
+    private byte[] asset;
+    private int assetReads;
 
     @BeforeClass
     public static void loadLibrary() throws Exception {
@@ -107,6 +114,73 @@ public class UpdateContextTest {
 
         state.values.put(StoreSchema.KEY_PACKAGE_VERSION, "1.0");
         assertEquals("", start().refusedVersions());
+    }
+
+    @Test
+    public void upgradeDropsTheCachedEmbeddedVersionUnderAnUnchangedKey() throws Exception {
+        // Replaced with the same version name and install time: only the
+        // build time tells, and the cached 96 is the old binary's.
+        state.values.put(StoreSchema.KEY_BUILD_TIME, "1");
+        state.values.put(StoreSchema.KEY_BYTECODE_VERSION_CACHE, "2.0|" + INSTALLED_AT + "|96");
+        asset = header(EMBEDDED);
+        UpdateContext context = start();
+        assertNull(stored(StoreSchema.KEY_BYTECODE_VERSION_CACHE));
+        install("new", EMBEDDED);
+        context.switchVersion("new");
+        assertEquals("new", stored(StoreSchema.KEY_CURRENT_VERSION));
+        assertEquals("", context.refusedVersions());
+        assertEquals("2.0|" + INSTALLED_AT + "|" + EMBEDDED,
+            stored(StoreSchema.KEY_BYTECODE_VERSION_CACHE));
+    }
+
+    // ---- the embedded bundle's bytecode version ----
+
+    @Test
+    public void theVersionIsReadFromTheStreamsFirstBytes() throws Exception {
+        assertEquals(EMBEDDED, BytecodeCheck.versionOf(new ByteArrayInputStream(header(EMBEDDED))));
+        // A stream may return less than asked for.
+        assertEquals(EMBEDDED, BytecodeCheck.versionOf(
+            new ByteArrayInputStream(header(EMBEDDED)) {
+                @Override
+                public synchronized int read(byte[] buffer, int offset, int length) {
+                    return super.read(buffer, offset, Math.min(length, 5));
+                }
+            }));
+        assertEquals(EMBEDDED, BytecodeCheck.versionOf(
+            new ByteArrayInputStream(Arrays.copyOf(header(EMBEDDED), 12))));
+        assertEquals(0, BytecodeCheck.versionOf(
+            new ByteArrayInputStream(Arrays.copyOf(header(EMBEDDED), 11))));
+        assertEquals(0, BytecodeCheck.versionOf(new ByteArrayInputStream(new byte[0])));
+        assertEquals(0, BytecodeCheck.versionOf(new ByteArrayInputStream(
+            "var __BUNDLE_START_TIME__=0;".getBytes(StandardCharsets.UTF_8))));
+    }
+
+    @Test
+    public void theEmbeddedVersionIsReadFromTheAssetOnceAndCached() throws Exception {
+        state.values.remove(StoreSchema.KEY_BYTECODE_VERSION_CACHE);
+        asset = header(EMBEDDED);
+        install("bad", 96);
+        install("good", EMBEDDED);
+        current("bad", "good", false);
+        UpdateContext context = start();
+        context.computeBundleHash();
+        assetReads = 0;
+        assertEquals(bundle("good").getPath(), context.getBundleUrl());
+        assertEquals("2.0|" + INSTALLED_AT + "|" + EMBEDDED,
+            stored(StoreSchema.KEY_BYTECODE_VERSION_CACHE));
+        assertEquals(1, assetReads);
+    }
+
+    @Test
+    public void anUnknownEmbeddedVersionRefusesNothingAndIsNotCached() throws Exception {
+        state.values.remove(StoreSchema.KEY_BYTECODE_VERSION_CACHE);
+        install("bad", 96);
+        current("bad", null, false);
+        for (byte[] embedded : new byte[][] {null, "var plain = 1;".getBytes(StandardCharsets.UTF_8)}) {
+            asset = embedded;
+            assertEquals(bundle("bad").getPath(), start().getBundleUrl());
+            assertNull(stored(StoreSchema.KEY_BYTECODE_VERSION_CACHE));
+        }
     }
 
     // ---- the launch ----
@@ -184,14 +258,31 @@ public class UpdateContextTest {
     }
 
     @Test
+    public void launchFallsBackEvenWhenTheRefusalCannotBeRemembered() throws Exception {
+        install("bad", 96);
+        install("good", EMBEDDED);
+        current("bad", "good", true);
+        UpdateContext context = start();
+        state.unreadableKey = StoreSchema.KEY_REFUSED_VERSIONS;
+        assertEquals(bundle("good").getPath(), context.getBundleUrl("assets://packaged"));
+        assertEquals("good", stored(StoreSchema.KEY_CURRENT_VERSION));
+        awaitRemoved("bad");
+    }
+
+    @Test
     public void anUnknownBinaryNeverUsesTheCachedEmbeddedVersion() throws Exception {
         install("new", EMBEDDED);
         current("new", null, false);
         // What an older binary could have left under the key without an identity.
         state.values.put(StoreSchema.KEY_PACKAGE_VERSION, "");
         state.values.put(StoreSchema.KEY_BYTECODE_VERSION_CACHE, "null|0|96");
-        UpdateContext context = new UpdateContext(new FakeContext(), null);
+        asset = header(EMBEDDED);
+        UpdateContext context = new TestContext(null);
+        // Past the upgrade this start looks like, which drops the cache anyway.
+        current("new", null, false);
+        state.values.put(StoreSchema.KEY_BYTECODE_VERSION_CACHE, "null|0|96");
         assertEquals(bundle("new").getPath(), context.getBundleUrl("assets://packaged"));
+        assertEquals("null|0|96", stored(StoreSchema.KEY_BYTECODE_VERSION_CACHE));
     }
 
     // ---- switching and downloading, as JS sees them ----
@@ -261,7 +352,24 @@ public class UpdateContextTest {
         PackageInfo info = new PackageInfo();
         info.versionName = "2.0";
         info.lastUpdateTime = INSTALLED_AT;
-        return new UpdateContext(new FakeContext(), info);
+        return new TestContext(info);
+    }
+
+    /** Production but for the asset, which no fake AssetManager can supply. */
+    private final class TestContext extends UpdateContext {
+        TestContext(PackageInfo info) {
+            super(new FakeContext(), info);
+        }
+
+        @Override
+        InputStream openBundledAsset(String assetName) throws IOException {
+            assertEquals("index.android.bundle", assetName);
+            if (asset == null) {
+                throw new FileNotFoundException(assetName);
+            }
+            assetReads++;
+            return new ByteArrayInputStream(asset);
+        }
     }
 
     private final class FakeContext extends ContextWrapper {
@@ -315,10 +423,13 @@ public class UpdateContextTest {
     private void install(String hash, int bytecodeVersion) throws IOException {
         File bundle = bundle(hash);
         assertTrue(bundle.getParentFile().mkdirs());
-        ByteBuffer header = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
-        header.putLong(0x1F1903C103BC1FC6L).putInt(bytecodeVersion);
-        Files.write(bundle.toPath(), header.array());
+        Files.write(bundle.toPath(), header(bytecodeVersion));
         InstallRecord.seal(bundle.getParentFile(), hash, null, null);
+    }
+
+    private static byte[] header(int bytecodeVersion) {
+        return ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+            .putLong(0x1F1903C103BC1FC6L).putInt(bytecodeVersion).array();
     }
 
     private void awaitRemoved(String hash) throws InterruptedException {

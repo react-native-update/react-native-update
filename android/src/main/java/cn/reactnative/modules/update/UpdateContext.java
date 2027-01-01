@@ -327,8 +327,13 @@ public class UpdateContext {
         return packageInfo == null ? 0 : packageInfo.lastUpdateTime;
     }
 
+    /** Overridden by the JVM tests: an AssetManager cannot be faked there. */
+    InputStream openBundledAsset(String assetName) throws IOException {
+        return context.getAssets().open(assetName);
+    }
+
     private String sha256OfBundledAsset(String assetName) {
-        try (InputStream in = context.getAssets().open(assetName)) {
+        try (InputStream in = openBundledAsset(assetName)) {
             return UpdateFileUtils.sha256Hex(in);
         } catch (IOException e) {
             // Expected when there is no embedded bundle (custom name, no
@@ -359,7 +364,7 @@ public class UpdateContext {
             }
         }
         int version;
-        try (InputStream in = context.getAssets().open("index.android.bundle")) {
+        try (InputStream in = openBundledAsset("index.android.bundle")) {
             version = BytecodeCheck.versionOf(in);
         } catch (IOException e) {
             return 0;

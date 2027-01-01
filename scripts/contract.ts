@@ -577,8 +577,10 @@ export const storedItems: StoredItem[] = [
     key: 'bytecodeVersionCache',
     doc:
       '"<binary identity>|<version>": the Hermes bytecode version of the embedded\n' +
-      'bundle, kept like the bundle hash cache. Never stored when unknown.',
-    clearedOn: [],
+      'bundle, kept like the bundle hash cache. Never stored when unknown. An\n' +
+      'upgrade drops it even when the identity looks the same: a stale one would\n' +
+      'refuse every correct update.',
+    clearedOn: ['binaryUpgrade'],
   },
   {
     name: 'RefusedVersions',
